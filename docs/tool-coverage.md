@@ -48,6 +48,9 @@ This document tracks implementation status against `specs/initial_definition.md`
 - `mark_area` - box, spotlight or underline at a rect, a UIA element, or OCR-located text
 - `highlight_element` - `mark_area` on a UIA element
 - `clear_annotations` - remove one annotation by id, or all
+- `get_current_context` - live foreground window, focused element, browser URL, plus the last N context changes
+- `get_activity` - the debounced activity timeline, paged by cursor or timestamp
+- `wait_for_context_change` - long poll for the next (optionally filtered) context change
 
 ### System State & Execution
 
@@ -118,4 +121,6 @@ This document tracks implementation status against `specs/initial_definition.md`
 - Control indicators use a persistent topmost WPF border overlay window plus the configured audio cue.
 - `ocr_screen` is local-only: it runs the on-device `Windows.Media.Ocr` engine over the captured pixels (it reads what is drawn, not UIA metadata). No cloud OCR.
 - Annotations (`point_at`, `mark_area`, `highlight_element`) are click-through, topmost, non-activating WPF windows, one per monitor they touch, placed in physical pixels. Text targets are found with the same OCR engine at word level, over a screen scrape (what the user sees), one monitor at a time.
+- The activity timeline (`ActivityTracker`) is a background `SetWinEventHook` listener (foreground, focus, foreground-title changes) with a 1,5 s debounce and a 200-entry in-memory ring buffer. It is **per server process**: every MCP client that launches its own server has its own timeline, until a shared single-instance transport exists. Browser URLs are read from the address bar via UI Automation for Edge, Chrome and Firefox (verified on Chrome).
+- `tools/call` requests are processed concurrently and answered by id, so a long poll never blocks other calls; desktop-driving tools still run one at a time in arrival order (`ToolCallScheduler`).
 - Current implementation targets Windows interactive desktop use and `.NET 10`.

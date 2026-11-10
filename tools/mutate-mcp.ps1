@@ -30,6 +30,9 @@ function Start-Server {
     $psi.FileName = $Exe
     # Harness cannot answer the high-risk confirmation dialog: run unattended.
     $psi.EnvironmentVariables["WINDOWS_COMMANDER_UNATTENDED"] = "1"
+    # Character Map stands in for a password manager in the activity test:
+    # its context must be recorded as blocked, with no title.
+    $psi.EnvironmentVariables["WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST"] = "process:charmap"
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $false
@@ -333,6 +336,52 @@ try {
         } catch { $confDetail = "exception: $($_.Exception.Message)" }
         Add-Result "request_user_confirmation ($($case.Key))" $confOk $confDetail
     }
+
+    Write-Host "--- activity timeline + concurrent requests ----------------" -ForegroundColor Yellow
+    # A long poll must not block the connection: send wait_for_context_change
+    # raw, then an ordinary call must answer first. Then a real switch
+    # (Character Map, then back to Notepad) must wake the long poll, the
+    # responses must stay correlated by id, and the block list (charmap is
+    # blocked for this run, see Start-Server) must hide that window's title.
+    # Settle on Notepad first (past the debounce), so no change is still
+    # pending when the long poll starts and wakes it early.
+    Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'focus_window'; arguments = @{ window_handle = $hwnd } } | Out-Null
+    Start-Sleep -Milliseconds 2000
+    $before = (Get-Txt (Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'get_current_context'; arguments = @{ recent = 0 } })) | ConvertFrom-Json
+    $startCursor = [long]$before.cursor
+    $script:nextId++
+    $waitId = $script:nextId
+    $waitReq = @{ jsonrpc = '2.0'; id = $waitId; method = 'tools/call'; params = @{
+        name = 'wait_for_context_change'; arguments = @{ title_regex = 'wc-harness-mutate'; timeout_ms = 30000 } } }
+    $proc.StandardInput.WriteLine(($waitReq | ConvertTo-Json -Depth 20 -Compress))
+    $proc.StandardInput.Flush()
+    $cursorResp = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'get_cursor_position'; arguments = @{} }
+    Add-Result 'concurrency (call during long poll)' ($cursorResp.id -eq $script:nextId -and -not $cursorResp.result.isError) "answered id=$($cursorResp.id) while wait id=$waitId pending"
+
+    $charmap = Start-Process "$env:SystemRoot\System32\charmap.exe" -PassThru
+    $spawnedPids.Add($charmap.Id)
+    $cmw = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'wait_for_window'; arguments = @{ pid = $charmap.Id; timeout_ms = 10000 } }
+    $cmHwnd = ((Get-Txt $cmw) | ConvertFrom-Json).hwnd
+    Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'focus_window'; arguments = @{ window_handle = $cmHwnd } } | Out-Null
+    Start-Sleep -Milliseconds 2300   # longer than the 1.5 s debounce: Character Map counts
+    Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'focus_window'; arguments = @{ window_handle = $hwnd } } | Out-Null
+    $waitLine = $proc.StandardOutput.ReadLine()
+    $waitOk = $false; $waitDetail = $waitLine
+    try {
+        $waitResp = $waitLine | ConvertFrom-Json
+        $change = (Get-Txt $waitResp) | ConvertFrom-Json
+        $waitDetail = "id=$($waitResp.id) timeout=$($change.timeout) title=$($change.context.title)"
+        $waitOk = $waitResp.id -eq $waitId -and $change.timeout -eq $false -and $change.context.title -match 'wc-harness-mutate'
+    } catch { $waitDetail = "exception: $($_.Exception.Message)" }
+    Add-Result 'wait_for_context_change (woken)' $waitOk $waitDetail
+
+    $act = (Get-Txt (Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'get_activity'; arguments = @{ cursor = $startCursor } })) | ConvertFrom-Json
+    $cmEntry = @($act.entries) | Where-Object { $_.processName -eq 'charmap' } | Select-Object -Last 1
+    $npEntry = @($act.entries) | Where-Object { $_.title -match 'wc-harness-mutate' } | Select-Object -Last 1
+    Add-Result 'get_activity (switch recorded)' ([bool]($cmEntry -and $npEntry -and $cmEntry.dwellMs -ge 1500)) "entries=$(@($act.entries).Count) charmap dwellMs=$($cmEntry.dwellMs) cursor=$($act.cursor)"
+    $blockedOk = $cmEntry -and $cmEntry.blocked -eq $true -and $null -eq $cmEntry.title -and $null -eq $cmEntry.hwnd -and $null -eq $cmEntry.focusedElement
+    Add-Result 'activity block list (charmap)' ([bool]$blockedOk) ("charmap entry: " + ($cmEntry | ConvertTo-Json -Compress))
+    Stop-Process -Id $charmap.Id -Force -ErrorAction SilentlyContinue
 
     Write-Host "--- file mutations -----------------------------------------" -ForegroundColor Yellow
     if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }

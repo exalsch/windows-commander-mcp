@@ -116,6 +116,16 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
 - **`nint`/`IntPtr` serialization**: window/process handles serialize via
   `NativeIntJsonConverter` (`Mcp/JsonOptions.cs`). `System.Text.Json` cannot
   serialize `IntPtr` natively.
+- **Concurrent requests**: `Program.cs` does NOT await a `tools/call` before
+  reading the next line. Each call runs on its own task and writes its response
+  (tagged with its id) under a write lock, so responses can come back out of
+  order. `ToolCallScheduler` keeps every desktop-driving tool in one serial lane
+  (strict arrival order); only the tools in `DefaultConcurrentTools` (read-only,
+  annotations, long polls) bypass it. `ask_user` / confirmations stay serial on
+  purpose: input tools queue behind an open dialog. A new tool is serial unless
+  you add it to that set. Harness note: `Invoke-Rpc` reads *the next line*, so it
+  is only correct with one request in flight; for a deliberate overlap, write the
+  raw request and read its line later (see mutate's activity section).
 - **MCP protocol**: id-less requests are notifications and must get no reply;
   `protocolVersion` echoes the client's; tool failures return
   `{content,isError:true}`, never a JSON-RPC error.
@@ -283,6 +293,25 @@ covered by `smoke-mcp.ps1`'s "agent-efficiency features" section:
   glow, no chip (`ToolDispatcher.TriggersComputerUseCue`). Audit log still records them.
 - To photograph them, use a screen scrape (`capture_screen_region` / `screen-N`):
   a window capture (PrintWindow) shows only the window's own pixels.
+
+## Screen presence: activity timeline
+
+- `ActivityTracker` (Windows) starts in `Program.cs`: three out-of-context
+  `SetWinEventHook`s (foreground, focus, name change of the foreground window
+  only) on a thread with a `GetMessage` loop; the callback only enqueues. A worker
+  thread runs `ContextDebouncer` (Core, pure, unit-tested) and appends accepted
+  changes to `ActivityRingBuffer` (Core: cursor paging, `missed`, `reset`, and
+  long-poll waiters woken on append). Keep the WinEvent delegate in a field.
+- Enrichment at commit time: focused element (identity only) and, for
+  msedge / chrome / firefox, the address-bar URL (`BrowserUrlReader`: first Edit
+  in tree order, cached per hwnd). Every UIA read is time-boxed (400 ms).
+- `PrivacyBlockList` (Core) is applied in `ContextProbe.Snapshot` *before* any
+  title/URL/element is read into an entry. Env vars: see docs/safety.md.
+- Tools: `get_current_context` (live), `get_activity` (cursor / since / limit),
+  `wait_for_context_change` (process_name, title_regex, cursor, timeout_ms <= 120 s).
+  Per server process: each MCP client has its own timeline.
+- Harness: mutate starts its server with `WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST=process:charmap`,
+  so Character Map stands in for a password manager.
 
 ## Focus and user prompts
 

@@ -45,6 +45,13 @@ test harnesses on every change (`tools/smoke-mcp.ps1`, `tools/mutate-mcp.ps1`,
   `clear_annotations` removes them. Click-through, never focused, correct on
   every monitor and DPI scaling, and not treated as computer use (no glow,
   no chime).
+- **Context awareness** - a background tracker records debounced context
+  changes (foreground window, title, focused element, browser URL, dwell
+  time). `get_current_context` reads the present, `get_activity` pages the
+  timeline by cursor, `wait_for_context_change` long-polls for the next
+  switch without blocking other calls. Password managers and private
+  browsing windows are recorded as `blocked` only; no screenshots, memory
+  only. See [`docs/safety.md`](docs/safety.md#activity-timeline-and-privacy).
 - **Asking the user** - `ask_user` shows a topmost dialog with custom
   buttons and an optional text field and returns the answer; it closes
   itself on timeout.
@@ -154,6 +161,10 @@ The safety layer is implemented and enabled by default.
 See [`docs/safety.md`](docs/safety.md).
 
 ## Known Limitations
+
+- The activity timeline is per server process: each MCP client that starts
+  its own server has its own tracker (a shared single-instance transport is
+  planned).
 
 - `clipboard_access` supports the `text` format only; `html`,
   `file_drop_list`, and `image` are pending.

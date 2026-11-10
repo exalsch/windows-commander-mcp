@@ -269,6 +269,22 @@ try {
     Test-Tool $proc 'point_at' @{ x = -999999; y = -999999 } -Label 'off-screen point' -ExpectError 'not on any screen' | Out-Null
     Test-Tool $proc 'clear_annotations' @{} -Label 'nothing drawn' { param($p) @($p.cleared).Count -eq 0 -and $p.remaining -eq 0 } | Out-Null
 
+    Write-Host "--- screen presence: activity timeline ---------------------" -ForegroundColor Yellow
+    # The tracker starts with the server and records the foreground at once.
+    $ctx = Test-Tool $proc 'get_current_context' @{ recent = 5 } `
+        { param($p) $p.trackerRunning -eq $true -and $p.current -and $p.current.processName -and $p.cursor -ge 1 -and @($p.recent).Count -ge 1 }
+    $ctxCursor = 0
+    try { $ctxCursor = [long]((($ctx.result.content | Where-Object type -eq 'text' | Select-Object -First 1).text) | ConvertFrom-Json).cursor } catch { }
+    Test-Tool $proc 'get_activity' @{ limit = 10 } { param($p) @($p.entries).Count -ge 1 -and $p.cursor -ge 1 -and $null -ne $p.missed } | Out-Null
+    Test-Tool $proc 'get_activity' @{ cursor = $ctxCursor } -Label 'cursor=latest' `
+        { param($p) $p.cursor -ge $ctxCursor -and $p.reset -eq $false } | Out-Null
+    Test-Tool $proc 'get_activity' @{ since = '2000-01-01T00:00:00Z' } -Label 'since' { param($p) @($p.entries).Count -ge 1 } | Out-Null
+    Test-Tool $proc 'get_activity' @{ since = 'yesterday-ish' } -Label 'bad since' -ExpectError 'ISO 8601' | Out-Null
+    # A filter nothing can match must time out cleanly with {timeout:true}.
+    Test-Tool $proc 'wait_for_context_change' @{ process_name = 'zz-no-such-process'; timeout_ms = 400 } -Label 'timeout' `
+        { param($p) $p.timeout -eq $true -and $null -eq $p.context } | Out-Null
+    Test-Tool $proc 'wait_for_context_change' @{ title_regex = '(['; timeout_ms = 100 } -Label 'bad regex' -ExpectError 'regular expression' | Out-Null
+
     # --- summary ----------------------------------------------------------
     $pass = ($script:results | Where-Object Status -eq 'PASS').Count
     $fail = ($script:results | Where-Object Status -eq 'FAIL').Count

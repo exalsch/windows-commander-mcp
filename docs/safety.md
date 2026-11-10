@@ -85,6 +85,64 @@ A `text` target is located with on-device OCR over a screen scrape of the
 monitor(s) or the scoped window. The pixels are read in memory only; no image
 is stored or returned.
 
+## Activity Timeline and Privacy
+
+`get_current_context`, `get_activity` and `wait_for_context_change` are
+read-only and low risk (also in `LowRiskScreenTools`). They read the
+timeline of a background tracker that starts with the server.
+
+What the tracker records, per debounced context change (the user stays on a
+window for about 1,5 s; quick Alt-Tab hops are dropped):
+
+- UTC timestamp, window handle, process id and name, window title
+- for Edge, Chrome and Firefox: the address-bar URL (via UI Automation)
+- the focused element's name, control type and automation id (never its
+  value or text)
+- dwell time, once the user moves on
+
+What it never does:
+
+- It never takes a screenshot and never reads pixels.
+- It keeps everything in memory only (a ring buffer of 200 entries by
+  default). Nothing is written to disk; the timeline ends with the process.
+- It does not record anything for **blocked** windows except
+  `{ blocked: true, processName }` plus timing. No title, URL, handle or
+  focused element is read into the entry, and a title change inside a blocked
+  window is not a new entry.
+
+### Block list
+
+Default block list:
+
+- Processes: KeePass, KeePassXC, 1Password, Bitwarden, LastPass, Dashlane,
+  Enpass, RoboForm, NordPass, Keeper, ProtonPass, pwsafe, CredentialUIBroker
+  (the Windows credential prompt).
+- Window titles (case-insensitive regex): `InPrivate`, `Incognito`,
+  `Inkognito`, `Private Browsing`, `Privater Modus`, and the names KeePass,
+  1Password and Bitwarden (for their web vaults in a browser).
+
+Configure with environment variables (for example in the `env` block of
+`.mcp.json`):
+
+| Variable | Effect |
+|---|---|
+| `WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST` | Extra entries, separated by `;`: `process:<name>` (exact, `.exe` optional), `title:<regex>`, or a bare process name. Example: `process:Signal;title:^Payroll` |
+| `WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST_DEFAULTS` | `0` drops the default list (only your entries apply). |
+| `WINDOWS_COMMANDER_ACTIVITY` | `0` turns the tracker off: no hooks run; `get_activity` and `wait_for_context_change` return an error, `get_current_context` still answers live. |
+| `WINDOWS_COMMANDER_ACTIVITY_DEBOUNCE_MS` | How long the user must stay before a switch counts (default 1500, 0 to 60000). |
+| `WINDOWS_COMMANDER_ACTIVITY_CAPACITY` | Ring buffer size (default 200, 10 to 5000). |
+
+An invalid `title:` regex is skipped and reported on stderr; the server still
+starts.
+
+Limits of title matching: a private window is recognised by its title. Edge
+InPrivate and Firefox private windows mark every title; Chrome marks only
+some Incognito pages. Add `title:` entries for anything else that must stay
+private.
+
+The timeline is **per server process**: each MCP client that starts its own
+server has its own tracker and timeline.
+
 ## Pending Safety Features
 
 These planned safety features are not implemented yet:

@@ -112,6 +112,35 @@ internal static partial class NativeMethods
     [DllImport("shcore.dll")]
     internal static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
+    internal delegate void WinEventProc(nint hWinEventHook, uint eventType, nint hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime);
+
+    [DllImport("user32.dll")]
+    internal static extern nint SetWinEventHook(uint eventMin, uint eventMax, nint hmodWinEventProc, WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    internal static extern bool UnhookWinEvent(nint hWinEventHook);
+
+    [DllImport("user32.dll")]
+    internal static extern int GetMessage(out NativeMessage lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    internal static extern bool TranslateMessage(in NativeMessage lpMsg);
+
+    [DllImport("user32.dll")]
+    internal static extern nint DispatchMessage(in NativeMessage lpMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool PostThreadMessage(uint idThread, uint msg, nint wParam, nint lParam);
+
+    internal const uint EventSystemForeground = 0x0003;
+    internal const uint EventObjectFocus = 0x8005;
+    internal const uint EventObjectNameChange = 0x800C;
+    internal const uint WinEventOutOfContext = 0x0000;
+    internal const uint WinEventSkipOwnProcess = 0x0002;
+    internal const int ObjIdWindow = 0;
+    internal const int ChildIdSelf = 0;
+    internal const uint WmQuit = 0x0012;
+
     internal const int GwlExStyle = -20;
     internal const long WsExTransparent = 0x00000020;
     internal const long WsExToolWindow = 0x00000080;
@@ -180,6 +209,18 @@ internal struct HARDWAREINPUT
     public uint Msg;
     public ushort ParamL;
     public ushort ParamH;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeMessage
+{
+    public nint Hwnd;
+    public uint Message;
+    public nint WParam;
+    public nint LParam;
+    public uint Time;
+    public NativePoint Point;
+    public uint Private;
 }
 
 [StructLayout(LayoutKind.Sequential)]

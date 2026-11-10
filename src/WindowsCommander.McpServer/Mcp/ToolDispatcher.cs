@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using WindowsCommander.Core.Annotations;
 using WindowsCommander.Core.Models;
@@ -25,6 +26,7 @@ public sealed class ToolDispatcher
     private readonly IUiAutomationService uiAutomationService;
     private readonly IControlIndicatorService controlIndicatorService;
     private readonly IAnnotationService annotationService;
+    private readonly IActivityTracker activityTracker;
     private readonly IAuditLog auditLog;
     private readonly IRiskPolicyService riskPolicy;
     // When true, high-risk tools are gated behind a local confirmation dialog.
@@ -75,6 +77,7 @@ public sealed class ToolDispatcher
         IUiAutomationService uiAutomationService,
         IControlIndicatorService controlIndicatorService,
         IAnnotationService annotationService,
+        IActivityTracker activityTracker,
         IAuditLog auditLog,
         IRiskPolicyService riskPolicy,
         bool requireConfirmation)
@@ -96,6 +99,7 @@ public sealed class ToolDispatcher
         this.uiAutomationService = uiAutomationService;
         this.controlIndicatorService = controlIndicatorService;
         this.annotationService = annotationService;
+        this.activityTracker = activityTracker;
         this.auditLog = auditLog;
         this.riskPolicy = riskPolicy;
         this.requireConfirmation = requireConfirmation;
@@ -363,6 +367,17 @@ public sealed class ToolDispatcher
                     Int("duration_ms", "How long the highlight stays, in milliseconds (default 8000, max 3600000). 0 keeps it until clear_annotations.")),
                 Tool("clear_annotations", "Removes annotations drawn by point_at / mark_area / highlight_element: one by id, or all when id is omitted. Returns the cleared ids and how many remain. An id that already expired clears nothing and is not an error.",
                     Str("id", "Annotation id to remove (e.g. 'ann-3'); omit to remove all.")),
+                Tool("get_current_context", "Returns what the user is doing right now: the foreground window (handle, process, title), the focused UI element (name, control type, automation id), the address-bar URL for Edge / Chrome / Firefox, and how long the user has been there, plus the last N debounced context changes (newest first) and the timeline cursor. Password managers and private browsing windows show only {blocked:true, processName}. Read-only; never takes a screenshot.",
+                    Int("recent", "How many recent context changes to include (default 5, 0 for none).")),
+                Tool("get_activity", "Returns the activity timeline: debounced context changes (a switch counts after the user stays ~1.5 s), oldest first, each with timestamp (UTC), window, process, title, URL (browsers), focused element and dwellMs (set once the user moved on). Pass the returned cursor back to read only newer entries. 'missed' counts entries dropped from the 200-entry buffer; 'reset' means the cursor was from an earlier server run. The timeline is per server process.",
+                    Int("cursor", "Return entries after this cursor (from a previous get_activity / get_current_context / wait_for_context_change)."),
+                    Str("since", "Return entries newer than this ISO 8601 timestamp, e.g. 2026-11-10T09:30:00Z. Ignored when cursor is given."),
+                    Int("limit", "Maximum entries to return (default 50, max 200).")),
+                Tool("wait_for_context_change", "Long poll: waits until the user switches to a new context (debounced), optionally only one matching process_name / title_regex, and returns it, or {timeout:true} after timeout_ms. Does not block other tool calls. Pass cursor to also catch a change that happened since you last read the timeline.",
+                    Str("process_name", "Only a context whose process name contains this (case-insensitive, '.exe' optional)."),
+                    Str("title_regex", "Only a context whose window title matches this regular expression (case-insensitive). Blocked windows have no title and never match."),
+                    Int("cursor", "Return at once if a matching change after this cursor already exists."),
+                    Int("timeout_ms", "Maximum wait in milliseconds (default 30000, max 120000).")),
                 Tool("get_operation_history", "Returns a bounded audit log of recent tool executions.",
                     Int("limit", "Maximum number of audit entries to return (default 50)."),
                     Bool("include_sensitive_arguments", "Include raw tool arguments in the output when true."))
@@ -639,6 +654,9 @@ public sealed class ToolDispatcher
             "mark_area" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
             "highlight_element" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
             "clear_annotations" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
+            "get_current_context" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
+            "get_activity" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
+            "wait_for_context_change" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
             "get_operation_history" => DispatchAuditTool(name, arguments, cancellationToken),
             _ => throw new ArgumentException($"Unknown tool: {name}")
         };
@@ -946,6 +964,36 @@ public sealed class ToolDispatcher
                 return annotationService.ClearAnnotations(GetString(arguments, "id"));
             default:
                 throw new ArgumentException($"Unknown annotation tool: {name}");
+        }
+    }
+
+    private async Task<object> DispatchActivityToolAsync(string name, JsonElement? arguments, CancellationToken cancellationToken)
+    {
+        switch (name)
+        {
+            case "get_current_context":
+                return activityTracker.GetCurrentContext(GetInt(arguments, "recent") ?? 5);
+            case "get_activity":
+                var cursor = GetLong(arguments, "cursor");
+                var sinceText = GetString(arguments, "since");
+                DateTimeOffset? since = null;
+                if (cursor is null && !string.IsNullOrWhiteSpace(sinceText))
+                {
+                    since = DateTimeOffset.TryParse(sinceText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+                        ? parsed
+                        : throw new ArgumentException($"since is not an ISO 8601 timestamp: '{sinceText}'.");
+                }
+
+                return activityTracker.GetActivity(cursor, since, GetInt(arguments, "limit") ?? 50);
+            case "wait_for_context_change":
+                return await activityTracker.WaitForContextChangeAsync(
+                    GetString(arguments, "process_name"),
+                    GetString(arguments, "title_regex"),
+                    GetLong(arguments, "cursor"),
+                    GetInt(arguments, "timeout_ms") ?? 30000,
+                    cancellationToken);
+            default:
+                throw new ArgumentException($"Unknown activity tool: {name}");
         }
     }
 

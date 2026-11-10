@@ -202,6 +202,29 @@ public interface IVisionService
 }
 
 /// <summary>
+/// The activity timeline: a background tracker of the user's context
+/// changes (foreground window, its title, the focused element, the browser
+/// URL), debounced and kept in an in-memory ring buffer. Pull with
+/// GetActivity, long-poll with WaitForContextChangeAsync. Per server process.
+/// </summary>
+public interface IActivityTracker
+{
+    bool IsRunning { get; }
+
+    Activity.PrivacyBlockList BlockList { get; }
+
+    // Starts the hook and worker threads; no-op when already running or disabled.
+    void Start();
+
+    // The live context (read now) plus the most recent recentCount changes.
+    Activity.CurrentContext GetCurrentContext(int recentCount);
+
+    Activity.ActivityPage GetActivity(long? cursor, DateTimeOffset? since, int limit);
+
+    Task<Activity.ContextChangeResult> WaitForContextChangeAsync(string? processName, string? titlePattern, long? afterCursor, int timeoutMs, CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// On-screen annotations the agent draws to show the user something: an
 /// arrow, a frame, a spotlight. Click-through, topmost, never focused. These
 /// are not computer-use actions and do not trigger the activity glow.

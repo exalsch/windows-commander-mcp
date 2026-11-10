@@ -49,7 +49,10 @@ public sealed class RiskPolicyService : IRiskPolicyService
         "point_at",
         "mark_area",
         "highlight_element",
-        "clear_annotations"
+        "clear_annotations",
+        "get_current_context",
+        "get_activity",
+        "wait_for_context_change"
     };
 
     public RiskLevel Classify(string toolName, IReadOnlyDictionary<string, object?> arguments)

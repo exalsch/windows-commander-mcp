@@ -299,6 +299,9 @@ public class ScreenPresenceRiskTests
     [InlineData("mark_area")]
     [InlineData("highlight_element")]
     [InlineData("clear_annotations")]
+    [InlineData("get_current_context")]
+    [InlineData("get_activity")]
+    [InlineData("wait_for_context_change")]
     public void NewScreenPresenceTools_AreLowRiskAndNeverGated(string toolName)
     {
         var policy = new RiskPolicyService();
