@@ -199,6 +199,21 @@ public interface IVisionService
     /// rectangle (e.g. labels of annotations already on screen) are skipped.
     /// </summary>
     Task<TextLocateResult> LocateTextAsync(string query, long? windowHandle, IReadOnlyList<RectBounds>? exclude);
+
+    /// <summary>
+    /// A square screen crop of <paramref name="radius"/> pixels around a
+    /// point (clipped to the virtual screen) with a small crosshair drawn at
+    /// the point, PNG-encoded like the other capture results.
+    /// </summary>
+    ScreenCaptureResult CapturePointerCrop(int x, int y, int radius);
+}
+
+/// <summary>
+/// get_pointer_context: what the user is pointing at with the mouse.
+/// </summary>
+public interface IPointerContextService
+{
+    PointerContextResult GetPointerContext(bool includeImage, int radius);
 }
 
 /// <summary>
@@ -254,6 +269,12 @@ public interface IUiAutomationService
     // The element behind an element_ref with its current bounds, without the
     // child walk GetUiElementDetails does. Throws for an unknown reference.
     UiElementInfo GetUiElement(string elementRef);
+
+    // The element at a virtual-screen point (IUIAutomation::ElementFromPoint),
+    // registered so its ElementRef works with every other UIA tool. Its value
+    // is dropped for password fields and truncated when long. Null when no
+    // element is there.
+    UiElementInfo? GetElementAtPoint(int x, int y);
 
     // The element that currently has keyboard focus, system-wide. Its
     // ElementRef can be passed to invoke_ui_element / set_ui_value.

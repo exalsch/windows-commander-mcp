@@ -152,6 +152,37 @@ public sealed class VisionService : IVisionService
         return new TextLocateResult(match, allLines.Count, regions);
     }
 
+    public ScreenCaptureResult CapturePointerCrop(int x, int y, int radius)
+    {
+        var virtualScreen = SystemInformation.VirtualScreen;
+        var region = PointerGeometry.CropRegion(x, y, radius, new RectBounds(virtualScreen.X, virtualScreen.Y, virtualScreen.Width, virtualScreen.Height))
+            ?? throw new ArgumentException($"Point ({x}, {y}) is not on the virtual screen.");
+
+        using var bitmap = CaptureRegionBitmap(region);
+
+        // A screen scrape has no mouse cursor in it; mark where it is with a
+        // small ring and crosshair (white under red, readable on any
+        // background) so the image shows exactly what is pointed at.
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var cx = x - region.X;
+            var cy = y - region.Y;
+            using var under = new System.Drawing.Pen(System.Drawing.Color.FromArgb(220, 255, 255, 255), 4f);
+            using var over = new System.Drawing.Pen(System.Drawing.Color.FromArgb(255, 230, 30, 30), 2f);
+            foreach (var pen in new[] { under, over })
+            {
+                graphics.DrawEllipse(pen, cx - 9, cy - 9, 18, 18);
+                graphics.DrawLine(pen, cx - 15, cy, cx - 4, cy);
+                graphics.DrawLine(pen, cx + 4, cy, cx + 15, cy);
+                graphics.DrawLine(pen, cx, cy - 15, cx, cy - 4);
+                graphics.DrawLine(pen, cx, cy + 4, cx, cy + 15);
+            }
+        }
+
+        return EncodeBitmap(bitmap, region, null, null);
+    }
+
     // Runs OCR over a captured bitmap whose top-left sits at region's origin
     // and returns its lines with word bounds in virtual-screen coordinates.
     private static async Task<(IReadOnlyList<OcrLineBox> Lines, string Text)> RecognizeAsync(WinRtOcr.OcrEngine engine, System.Drawing.Bitmap bitmap, RectBounds region)

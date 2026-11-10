@@ -302,6 +302,7 @@ public class ScreenPresenceRiskTests
     [InlineData("get_current_context")]
     [InlineData("get_activity")]
     [InlineData("wait_for_context_change")]
+    [InlineData("get_pointer_context")]
     public void NewScreenPresenceTools_AreLowRiskAndNeverGated(string toolName)
     {
         var policy = new RiskPolicyService();

@@ -42,7 +42,7 @@ public sealed class ScreenService : IScreenService
                     $"{bounds.Width}x{bounds.Height}",
                     new RectBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height),
                     0,
-                    1.0);
+                    ScaleOf(bounds));
             })
             .ToArray();
     }
@@ -101,6 +101,12 @@ public sealed class ScreenService : IScreenService
         return new NotificationResult(title, message, DateTimeOffset.UtcNow, Delivered: true);
     }
 
+    // The monitor's effective DPI scale (1.0 = 100%), from its centre point.
+    private static double ScaleOf(System.Drawing.Rectangle bounds)
+    {
+        return DpiAwareness.ScaleAt(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+    }
+
     private static ScreenDetails ToDetails(Screen screen, int index)
     {
         var bounds = screen.Bounds;
@@ -113,7 +119,7 @@ public sealed class ScreenService : IScreenService
             screen.Primary,
             new RectBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height),
             new RectBounds(workingArea.X, workingArea.Y, workingArea.Width, workingArea.Height),
-            1.0,
+            ScaleOf(bounds),
             bounds.Width >= bounds.Height ? "Landscape" : "Portrait",
             $"{bounds.Width}x{bounds.Height}",
             0,

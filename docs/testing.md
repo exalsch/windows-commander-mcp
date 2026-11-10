@@ -19,10 +19,15 @@ dotnet test WindowsCommander.slnx --no-build
 
 Current automated tests cover:
 
-- Risk classification
+- Risk classification (including the low-risk screen-presence tools)
 - Audit redaction
 - File write/read/hash behavior
 - Directory listing behavior
+- Annotation target validation, arrow and label geometry, OCR text matching
+- Activity debounce, ring buffer and cursor paging, long-poll waiters,
+  block list and options parsing, wait filters
+- Request scheduling (serial lane vs. concurrent tools)
+- Pointer crop geometry and the blocked-result JSON shape
 
 ## Manual Test Cases
 

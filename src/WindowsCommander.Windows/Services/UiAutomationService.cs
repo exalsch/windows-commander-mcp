@@ -126,6 +126,37 @@ public sealed class UiAutomationService : IUiAutomationService
         }
     }
 
+    public const int MaxPointerValueLength = 500;
+
+    public UiElementInfo? GetElementAtPoint(int x, int y)
+    {
+        try
+        {
+            var element = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+            if (element is null)
+            {
+                return null;
+            }
+
+            var info = ToInfo(element);
+
+            // Never echo what is typed into a password box; keep long values
+            // (a whole document) from flooding the result.
+            if (element.Current.IsPassword)
+            {
+                return info with { Value = null };
+            }
+
+            return info.Value is { Length: > MaxPointerValueLength }
+                ? info with { Value = info.Value[..MaxPointerValueLength] + "…" }
+                : info;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
+        }
+    }
+
     public FocusedUiElementInfo GetFocusedUiElement()
     {
         var element = AutomationElement.FocusedElement

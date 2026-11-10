@@ -99,7 +99,11 @@ pwsh tools/smoke-mcp.ps1 -ServerExe artifacts\publish-dev\WindowsCommander.McpSe
 session's tabs, so a bare relaunch makes one of the *user's* files the active
 tab. The harnesses therefore open their own file (`%TEMP%\wc-harness-<name>.txt`)
 and resolve the window with `title_contains = 'wc-harness-<name>'`. Keep that
-pattern in any new scenario.
+pattern in any new scenario. They also dot-source `tools/notepad-session.ps1`:
+`Save-NotepadSession` closes Notepad and copies its session store
+(`LocalState\TabState`, `WindowState`) aside, `Restore-NotepadSession` (in `finally`)
+puts it back. Without this, a harness run replaced the user's stored tabs with
+harness tabs (this happened once on 10.11.2026; the user's two tabs were lost).
 Extend whichever harness covers the tool you are working on.
 
 **Notepad-launch gotcha**: the harnesses launch Microsoft Notepad by explicit
@@ -185,8 +189,13 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
   highlighted, capped at 5. Because each action is its own chip, a screenshot
   caught mid-render shows fewer chips rather than one label misattributed to
   the wrong action.
-- `smoke-mcp.ps1`: 35 read-only checks verified against a live desktop.
-- `mutate-mcp.ps1`: mutating checks verified (window state, input
+- `smoke-mcp.ps1`: 53 read-only checks verified against a live desktop (incl.
+  annotation error paths, the activity timeline and pointer context).
+- Screen presence: annotations (`point_at`, `mark_area`, `highlight_element`,
+  `clear_annotations`), the activity timeline (`get_current_context`,
+  `get_activity`, `wait_for_context_change`) and `get_pointer_context`. Concurrent
+  `tools/call` handling. Per-monitor DPI awareness (V2).
+- `mutate-mcp.ps1`: 47 mutating checks verified (window state, input
   injection, UI Automation actions, file writes, env vars, process control),
   plus a capture *bring-to-front* check: a minimized target is raised before a
   default `capture_screen`, and stays minimized under `bring_to_front: false`.
@@ -312,6 +321,33 @@ covered by `smoke-mcp.ps1`'s "agent-efficiency features" section:
   Per server process: each MCP client has its own timeline.
 - Harness: mutate starts its server with `WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST=process:charmap`,
   so Character Map stands in for a password manager.
+
+## Screen presence: pointer context
+
+- `get_pointer_context` (`PointerContextService`): GetCursorPos, the monitor (id,
+  bounds, work area, real DPI scale), `WindowFromPoint` -> GA_ROOT window, then UIA
+  `AutomationElement.FromPoint` registered via `UiAutomationService.GetElementAtPoint`,
+  so its `elementRef` works with point_at / highlight_element / invoke_ui_element.
+  Password-field values are dropped, long values truncated (500 chars).
+- `include_image`: `VisionService.CapturePointerCrop` (square of `radius`, clipped
+  to the virtual screen, crosshair drawn at the cursor), returned as MCP image
+  content; the JSON never carries the pixels (`Image` is `[JsonIgnore]`).
+- Block list from the activity options: a blocked window yields
+  `{blocked:true, window:{processName}}`, no element, no image.
+- Click-through overlays are skipped by `WindowFromPoint`, so pointing works under a
+  spotlight (drive step 13 checks this).
+
+## type_text and background UIA reads
+
+- `InputQuietGate`: `PasteText` holds it; every tracker / pointer UIA read
+  (`ContextProbe.WithTimeout`) waits for it, and a paste waits up to 600 ms for reads
+  already in flight. Keeps a UIA call into the target app from overlapping its
+  clipboard read.
+- Known open issue (pre-existing, reproduced with the pre-branch exe on 10.11.2026):
+  on a busy desktop `type_text` sometimes pastes nothing (about 3 of 6 in a token
+  probe). A longer restore delay (1500 ms) did not help, no other process wrote the
+  clipboard while idle, and Ctrl+A / Delete via `send_hotkey` / `keyboard_action` do
+  land. Drive step 7b fails when it happens; step 9 retries its setup paste.
 
 ## Focus and user prompts
 

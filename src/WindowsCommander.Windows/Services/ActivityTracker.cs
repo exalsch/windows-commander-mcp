@@ -318,12 +318,16 @@ internal static class ContextProbe
     }
 
     // Runs a UIA read with a time limit; null on timeout or failure. A read
-    // that times out keeps running in the background and is abandoned.
+    // that times out keeps running in the background and is abandoned. The
+    // read waits while type_text pastes (InputQuietGate), so it cannot make
+    // the target miss the clipboard; that wait does not count against the
+    // time limit.
     public static T? WithTimeout<T>(Func<T?> read, int timeoutMs) where T : class
     {
         try
         {
-            var task = Task.Run(read);
+            InputQuietGate.WaitUntilQuiet();
+            var task = Task.Run(() => InputQuietGate.Read(read));
             return task.Wait(timeoutMs) ? task.Result : null;
         }
         catch

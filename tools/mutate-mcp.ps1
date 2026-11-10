@@ -112,7 +112,9 @@ $envVarName = 'WC_MCP_MUTATE_TEST'
 $spawnedPids = [System.Collections.Generic.List[int]]::new()
 
 Write-Host "Launching target Notepad..." -ForegroundColor Cyan
-Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+. "$PSScriptRoot\notepad-session.ps1"
+# Closes Notepad and saves the user's session store; restored in finally.
+Save-NotepadSession
 Start-Sleep -Milliseconds 500
 # Open a harness-owned file: modern Notepad restores the user's previous tabs,
 # and the harness must only ever act on its own tab, never one of the user's.
@@ -363,6 +365,14 @@ try {
     $cmw = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'wait_for_window'; arguments = @{ pid = $charmap.Id; timeout_ms = 10000 } }
     $cmHwnd = ((Get-Txt $cmw) | ConvertFrom-Json).hwnd
     Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'focus_window'; arguments = @{ window_handle = $cmHwnd } } | Out-Null
+    # get_pointer_context over a blocked window: process name only, no
+    # element, no image (even when asked for one).
+    $cmRect = (Get-Txt (Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'get_window_screen_info'; arguments = @{ window_handle = $cmHwnd } }) | ConvertFrom-Json).windowBounds
+    Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'set_cursor_position'; arguments = @{ x = [int]($cmRect.x + $cmRect.width / 2); y = [int]($cmRect.y + $cmRect.height / 2) } } | Out-Null
+    $pbResp = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'get_pointer_context'; arguments = @{ include_image = $true } }
+    $pb = (Get-Txt $pbResp) | ConvertFrom-Json
+    $pbImage = [bool]($pbResp.result.content | Where-Object type -eq 'image')
+    Add-Result 'get_pointer_context (blocked)' ([bool]($pb.blocked -eq $true -and $null -eq $pb.element -and -not $pbImage -and $pb.window.processName -eq 'charmap' -and $null -eq $pb.window.title)) "blocked=$($pb.blocked) element=$([bool]$pb.element) image=$pbImage window=$($pb.window | ConvertTo-Json -Compress)"
     Start-Sleep -Milliseconds 2300   # longer than the 1.5 s debounce: Character Map counts
     Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'focus_window'; arguments = @{ window_handle = $hwnd } } | Out-Null
     $waitLine = $proc.StandardOutput.ReadLine()
@@ -449,7 +459,7 @@ finally {
         if (-not $proc.WaitForExit(3000)) { $proc.Kill() }
     }
     # Clean up: kill every Notepad spawned, drop the temp dir.
-    Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Restore-NotepadSession
     if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 exit $(if (($script:results | Where-Object Status -eq 'FAIL').Count -eq 0) { 0 } else { 1 })

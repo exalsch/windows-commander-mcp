@@ -97,7 +97,9 @@ if (-not (Test-Path $ServerExe)) { throw "Server exe not found: $ServerExe. Publ
 New-Item -ItemType Directory -Force -Path (Split-Path $ShotPath) | Out-Null
 
 Write-Host "1. Resetting Notepad..." -ForegroundColor Cyan
-Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+. "$PSScriptRoot\notepad-session.ps1"
+# Closes Notepad and saves the user's session store; restored in finally.
+Save-NotepadSession
 # Launch by explicit path: 'notepad' on PATH may resolve to a Git/MSYS shim or
 # an App Execution Alias, neither of which produces a class 'Notepad' window.
 # Open a harness-owned file: modern Notepad restores the user's previous tabs,
@@ -129,6 +131,11 @@ try {
     Write-Host "4. focus_window..." -ForegroundColor Cyan
     $focus = Invoke-Tool -Proc $proc -Name 'focus_window' -Arguments @{ window_handle = $hwnd }
     Write-Host "   $(Get-TextContent $focus)"
+    # A foreground Notepad can still have keyboard focus on its tab strip
+    # (e.g. right after it opened a file into a new tab), where typing lands
+    # nowhere. Put focus in the text area explicitly.
+    $docFocus = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'find_ui_element' -Arguments @{ hwnd = $hwnd; control_type = 'Document' }) | ConvertFrom-Json) | Select-Object -First 1
+    if ($docFocus) { Invoke-Tool -Proc $proc -Name 'invoke_ui_element' -Arguments @{ element_ref = $docFocus.elementRef; action = 'focus' } | Out-Null }
 
     Write-Host "5. clearing document (Ctrl+A, Delete)..." -ForegroundColor Cyan
     # Modern Notepad restores its previous session, so a relaunched window is
@@ -189,14 +196,29 @@ try {
     Write-Host "9. annotations on Notepad (point_at text + mark_area text)..." -ForegroundColor Cyan
     Invoke-Tool -Proc $proc -Name 'move_resize_window' -Arguments @{ window_handle = $hwnd; x = 200; y = 160; width = 980; height = 560 } | Out-Null
     Invoke-Tool -Proc $proc -Name 'focus_window' -Arguments @{ window_handle = $hwnd } | Out-Null
-    Invoke-Tool -Proc $proc -Name 'send_hotkey' -Arguments @{ modifiers = @('ctrl'); key = 'a' } | Out-Null
-    Invoke-Tool -Proc $proc -Name 'type_text' -Arguments @{ text = "Annotate this line.`nThe arrow must point at Pinpoint here." } | Out-Null
-    Start-Sleep -Milliseconds 600
+    # This text only sets the stage for the annotations (typing itself is
+    # verified strictly in step 7b), so a lost paste is retried rather than
+    # failing the annotation scenario.
+    foreach ($attempt in 1..3) {
+        Invoke-Tool -Proc $proc -Name 'send_hotkey' -Arguments @{ modifiers = @('ctrl'); key = 'a' } | Out-Null
+        Invoke-Tool -Proc $proc -Name 'type_text' -Arguments @{ text = "Annotate this line.`nThe arrow must point at Pinpoint here." } | Out-Null
+        Start-Sleep -Milliseconds 600
+        $staged = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'ocr_screen' -Arguments @{ target = 'window'; hwnd = $hwnd }) | ConvertFrom-Json).combinedText
+        if ($staged -match 'Pinpoint') { break }
+        Write-Host "   paste did not land (attempt $attempt), retrying..." -ForegroundColor Yellow
+    }
     $nb = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'find_window' -Arguments @{ class_name = 'Notepad' }) | ConvertFrom-Json) |
         Where-Object { [int64]$_.hwnd -eq [int64]$hwnd } | Select-Object -First 1
     $wr = $nb.boundingRect
 
-    $pa = Get-TextContent (Invoke-Tool -Proc $proc -Name 'point_at' -Arguments @{ text = 'Pinpoint'; window = $hwnd; label = 'point_at: text "Pinpoint"' }) | ConvertFrom-Json
+    try {
+        $pa = Get-TextContent (Invoke-Tool -Proc $proc -Name 'point_at' -Arguments @{ text = 'Pinpoint'; window = $hwnd; label = 'point_at: text "Pinpoint"' }) | ConvertFrom-Json
+    } catch {
+        # Show what OCR saw, so a failure here is diagnosable.
+        $seen = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'ocr_screen' -Arguments @{ target = 'window'; hwnd = $hwnd }) | ConvertFrom-Json).combinedText
+        Write-Host "   OCR saw: $($seen -replace '\s+', ' ')" -ForegroundColor Yellow
+        throw
+    }
     Write-Host "   point_at  -> id $($pa.id) rect $($pa.rect | ConvertTo-Json -Compress) arrow $($pa.arrow.direction) match '$($pa.textMatch.matchedText)'"
     $inWindow = $pa.rect.x -ge $wr.x -and $pa.rect.y -ge $wr.y -and ($pa.rect.x + $pa.rect.width) -le ($wr.x + $wr.width) -and ($pa.rect.y + $pa.rect.height) -le ($wr.y + $wr.height)
     if (-not $inWindow) { throw "point_at resolved 'Pinpoint' outside the Notepad window." }
@@ -247,6 +269,35 @@ try {
     if (@($left.cleared).Count -ne 0 -or $left.remaining -ne 0) { throw "a failed point_at must not leave an annotation behind." }
     Write-Host "   nothing drawn, nothing left over." -ForegroundColor Green
 
+    Write-Host "13. get_pointer_context over Notepad (crop PNG, element_ref chain, click-through)..." -ForegroundColor Cyan
+    $dr = $he.rect
+    $cx = [int]($dr.x + $dr.width / 2); $cy = [int]($dr.y + $dr.height / 2)
+    Invoke-Tool -Proc $proc -Name 'set_cursor_position' -Arguments @{ x = $cx; y = $cy } | Out-Null
+    $pc = Invoke-Tool -Proc $proc -Name 'get_pointer_context' -Arguments @{ include_image = $true; radius = 150 }
+    $ptr = Get-TextContent $pc | ConvertFrom-Json
+    Write-Host "   cursor ($($ptr.x),$($ptr.y)) on $($ptr.monitor.monitorId) window=$($ptr.window.hwnd) element=$($ptr.element.controlType) '$($ptr.element.name)' imageRegion=$($ptr.imageRegion | ConvertTo-Json -Compress)"
+    if ([int64]$ptr.window.hwnd -ne [int64]$hwnd -or $ptr.element.controlType -ne 'Document') { throw "get_pointer_context did not resolve Notepad's Document under the cursor." }
+    $crop = $pc.content | Where-Object type -eq 'image' | Select-Object -First 1
+    if (-not $crop) { throw "get_pointer_context include_image returned no image." }
+    $pathD = Join-Path (Split-Path $ShotPath) 'pointer-crop.png'
+    [System.IO.File]::WriteAllBytes($pathD, [Convert]::FromBase64String($crop.data))
+    Write-Host "   screenshot saved: $pathD (cursor crosshair at the centre, 150,150)" -ForegroundColor Green
+
+    # The element_ref from get_pointer_context must work with the annotation tools.
+    $chain = Get-TextContent (Invoke-Tool -Proc $proc -Name 'highlight_element' -Arguments @{ element = $ptr.element.elementRef; style = 'underline'; label = 'from get_pointer_context' }) | ConvertFrom-Json
+    Write-Host "   highlight_element(ref from pointer) -> $($chain.id) rect $($chain.rect | ConvertTo-Json -Compress)"
+
+    # A spotlight dims every pixel under the cursor; hit testing must still
+    # go through the click-through overlay to Notepad.
+    $spot = Get-TextContent (Invoke-Tool -Proc $proc -Name 'mark_area' -Arguments @{ rect = @{ x = $wr.x + 20; y = $wr.y + 10; width = 60; height = 30 }; style = 'spotlight' }) | ConvertFrom-Json
+    Start-Sleep -Milliseconds 400
+    $through = Get-TextContent (Invoke-Tool -Proc $proc -Name 'get_pointer_context' -Arguments @{}) | ConvertFrom-Json
+    if ([int64]$through.window.hwnd -ne [int64]$hwnd -or $through.element.controlType -ne 'Document') {
+        throw "Under a spotlight the pointer resolved '$($through.window.title)' / $($through.element.controlType), not Notepad: the overlay is not click-through."
+    }
+    Write-Host "   under spotlight $($spot.id): still Notepad / Document (overlay is click-through)." -ForegroundColor Green
+    Invoke-Tool -Proc $proc -Name 'clear_annotations' -Arguments @{} | Out-Null
+
     Write-Host ""
     Write-Host "EXPECTED: $Text" -ForegroundColor Yellow
     Write-Host "DONE - inspect the screenshots to verify the typed text and the annotations." -ForegroundColor Green
@@ -256,4 +307,5 @@ finally {
         $proc.StandardInput.Close()
         if (-not $proc.WaitForExit(3000)) { $proc.Kill() }
     }
+    Restore-NotepadSession
 }

@@ -27,6 +27,7 @@ public sealed class ToolDispatcher
     private readonly IControlIndicatorService controlIndicatorService;
     private readonly IAnnotationService annotationService;
     private readonly IActivityTracker activityTracker;
+    private readonly IPointerContextService pointerContextService;
     private readonly IAuditLog auditLog;
     private readonly IRiskPolicyService riskPolicy;
     // When true, high-risk tools are gated behind a local confirmation dialog.
@@ -78,6 +79,7 @@ public sealed class ToolDispatcher
         IControlIndicatorService controlIndicatorService,
         IAnnotationService annotationService,
         IActivityTracker activityTracker,
+        IPointerContextService pointerContextService,
         IAuditLog auditLog,
         IRiskPolicyService riskPolicy,
         bool requireConfirmation)
@@ -100,6 +102,7 @@ public sealed class ToolDispatcher
         this.controlIndicatorService = controlIndicatorService;
         this.annotationService = annotationService;
         this.activityTracker = activityTracker;
+        this.pointerContextService = pointerContextService;
         this.auditLog = auditLog;
         this.riskPolicy = riskPolicy;
         this.requireConfirmation = requireConfirmation;
@@ -378,6 +381,9 @@ public sealed class ToolDispatcher
                     Str("title_regex", "Only a context whose window title matches this regular expression (case-insensitive). Blocked windows have no title and never match."),
                     Int("cursor", "Return at once if a matching change after this cursor already exists."),
                     Int("timeout_ms", "Maximum wait in milliseconds (default 30000, max 120000).")),
+                Tool("get_pointer_context", "Returns what the user is pointing at with the mouse: cursor position (virtual-screen pixels), its monitor (id, bounds, DPI scale), the window and process under the cursor, and the UI Automation element there (name, control type, automation id, bounds, value when cheap) with an element_ref that point_at, highlight_element, invoke_ui_element etc. accept. include_image adds a PNG crop of radius px around the cursor with the cursor marked by a crosshair. For password managers and private browsing windows only {blocked:true, processName} is returned (no element, no image). Read-only.",
+                    Bool("include_image", "Also return a PNG crop around the cursor (default false)."),
+                    Int("radius", "Half the side of the crop in pixels, 16..500 (default 200).")),
                 Tool("get_operation_history", "Returns a bounded audit log of recent tool executions.",
                     Int("limit", "Maximum number of audit entries to return (default 50)."),
                     Bool("include_sensitive_arguments", "Include raw tool arguments in the output when true."))
@@ -547,6 +553,20 @@ public sealed class ToolDispatcher
 
     private static object ToToolResult(object result)
     {
+        // get_pointer_context with include_image: the crop as image content,
+        // the context (without the pixels) as text.
+        if (result is PointerContextResult { Image: { } crop } pointer)
+        {
+            return new
+            {
+                content = new object[]
+                {
+                    new { type = "image", data = crop.PngBase64, mimeType = "image/png" },
+                    new { type = "text", text = JsonSerializer.Serialize(pointer, JsonOptions.Default) }
+                }
+            };
+        }
+
         // Screenshots are returned as MCP image content so clients can view the
         // PNG directly, instead of an unusable multi-megabyte base64 text blob.
         if (result is ScreenCaptureResult capture)
@@ -657,6 +677,9 @@ public sealed class ToolDispatcher
             "get_current_context" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
             "get_activity" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
             "wait_for_context_change" => await DispatchActivityToolAsync(name, arguments, cancellationToken),
+            "get_pointer_context" => pointerContextService.GetPointerContext(
+                GetBool(arguments, "include_image") ?? false,
+                PointerGeometry.ClampRadius(GetInt(arguments, "radius"))),
             "get_operation_history" => DispatchAuditTool(name, arguments, cancellationToken),
             _ => throw new ArgumentException($"Unknown tool: {name}")
         };

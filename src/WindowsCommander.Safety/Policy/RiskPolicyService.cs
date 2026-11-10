@@ -52,7 +52,8 @@ public sealed class RiskPolicyService : IRiskPolicyService
         "clear_annotations",
         "get_current_context",
         "get_activity",
-        "wait_for_context_change"
+        "wait_for_context_change",
+        "get_pointer_context"
     };
 
     public RiskLevel Classify(string toolName, IReadOnlyDictionary<string, object?> arguments)

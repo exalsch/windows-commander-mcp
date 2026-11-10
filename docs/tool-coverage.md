@@ -51,6 +51,7 @@ This document tracks implementation status against `specs/initial_definition.md`
 - `get_current_context` - live foreground window, focused element, browser URL, plus the last N context changes
 - `get_activity` - the debounced activity timeline, paged by cursor or timestamp
 - `wait_for_context_change` - long poll for the next (optionally filtered) context change
+- `get_pointer_context` - cursor, monitor, window/process and UIA element under the cursor (with an element_ref), optional PNG crop
 
 ### System State & Execution
 

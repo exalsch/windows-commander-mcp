@@ -67,6 +67,7 @@ an activity chip: an arrow on the screen is not the agent taking control.
 They are still recorded in the audit log.
 
 - `point_at`, `mark_area`, `highlight_element`, `clear_annotations`
+- `get_current_context`, `get_activity`, `wait_for_context_change`, `get_pointer_context` (read-only)
 
 Why they are low risk:
 
@@ -139,6 +140,11 @@ Limits of title matching: a private window is recognised by its title. Edge
 InPrivate and Firefox private windows mark every title; Chrome marks only
 some Incognito pages. Add `title:` entries for anything else that must stay
 private.
+
+`get_pointer_context` (read-only, low risk) applies the same block list: over a
+blocked window it returns `{ blocked: true, window: { processName } }` only,
+with no element and no image, even when `include_image` is set. The value of
+a password field under the cursor is never returned.
 
 The timeline is **per server process**: each MCP client that starts its own
 server has its own tracker and timeline.

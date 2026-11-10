@@ -49,7 +49,10 @@ test harnesses on every change (`tools/smoke-mcp.ps1`, `tools/mutate-mcp.ps1`,
   changes (foreground window, title, focused element, browser URL, dwell
   time). `get_current_context` reads the present, `get_activity` pages the
   timeline by cursor, `wait_for_context_change` long-polls for the next
-  switch without blocking other calls. Password managers and private
+  switch without blocking other calls. `get_pointer_context` resolves what
+  the user points at: cursor, monitor, window, and the UI Automation element
+  under the mouse (its element_ref feeds `point_at` / `highlight_element`),
+  optionally with a PNG crop around the cursor. Password managers and private
   browsing windows are recorded as `blocked` only; no screenshots, memory
   only. See [`docs/safety.md`](docs/safety.md#activity-timeline-and-privacy).
 - **Asking the user** - `ask_user` shows a topmost dialog with custom

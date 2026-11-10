@@ -120,7 +120,9 @@ if (-not (Test-Path $ServerExe)) { throw "Server exe not found: $ServerExe. Publ
 Write-Host "Resetting Notepad for window-scoped tools..." -ForegroundColor Cyan
 # Launch Microsoft Notepad by explicit path. 'notepad' on PATH can resolve to a
 # Git/MSYS shim or App Execution Alias, which yields no class 'Notepad' window.
-Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+. "$PSScriptRoot\notepad-session.ps1"
+# Closes Notepad and saves the user's session store; restored in finally.
+Save-NotepadSession
 Start-Sleep -Milliseconds 500
 # Open a harness-owned file: modern Notepad restores the user's previous tabs,
 # and the harness must only ever act on its own tab, never one of the user's.
@@ -285,6 +287,19 @@ try {
         { param($p) $p.timeout -eq $true -and $null -eq $p.context } | Out-Null
     Test-Tool $proc 'wait_for_context_change' @{ title_regex = '(['; timeout_ms = 100 } -Label 'bad regex' -ExpectError 'regular expression' | Out-Null
 
+    Write-Host "--- screen presence: pointer context -----------------------" -ForegroundColor Yellow
+    # Reads wherever the cursor happens to be; the cursor is not moved.
+    Test-Tool $proc 'get_pointer_context' @{} `
+        { param($p) $null -ne $p.x -and $p.monitor.monitorId -match '^screen-\d+$' -and $p.monitor.dpiScale -gt 0 -and ($p.blocked -or $p.window) } | Out-Null
+    $pcResp = Test-Tool $proc 'get_pointer_context' @{ include_image = $true; radius = 64 } -Label 'include_image' `
+        { param($p) $p.blocked -or ($p.imageRegion.width -le 128 -and $p.imageRegion.height -le 128 -and $p.imageRegion.width -gt 0) }
+    $pcImage = $pcResp.result.content | Where-Object type -eq 'image' | Select-Object -First 1
+    $pcText = ($pcResp.result.content | Where-Object type -eq 'text' | Select-Object -First 1).text
+    $pcBlocked = $false; try { $pcBlocked = [bool](($pcText | ConvertFrom-Json).blocked) } catch { }
+    $imgOk = if ($pcBlocked) { -not $pcImage } else { [bool]$pcImage -and $pcText -notmatch 'pngBase64' }
+    $script:results.Add([pscustomobject]@{ Tool = 'get_pointer_context (image content)'; Status = $(if ($imgOk) { 'PASS' } else { 'FAIL' }); Detail = "blocked=$pcBlocked image=$([bool]$pcImage)" })
+    Write-Host ("  {0,-32} {1,-4} {2}" -f 'get_pointer_context (image content)', $(if ($imgOk) { 'PASS' } else { 'FAIL' }), "blocked=$pcBlocked image=$([bool]$pcImage)") -ForegroundColor $(if ($imgOk) { 'Green' } else { 'Red' })
+
     # --- summary ----------------------------------------------------------
     $pass = ($script:results | Where-Object Status -eq 'PASS').Count
     $fail = ($script:results | Where-Object Status -eq 'FAIL').Count
@@ -304,5 +319,6 @@ finally {
         $proc.StandardInput.Close()
         if (-not $proc.WaitForExit(3000)) { $proc.Kill() }
     }
+    Restore-NotepadSession
 }
 exit $(if (($script:results | Where-Object Status -eq 'FAIL').Count -eq 0) { 0 } else { 1 })

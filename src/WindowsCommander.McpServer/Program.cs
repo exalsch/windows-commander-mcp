@@ -54,6 +54,7 @@ var dispatcher = new ToolDispatcher(
     new ControlIndicatorService(),
     new AnnotationOverlayService(uiAutomationService, visionService, windowService),
     activityTracker,
+    new PointerContextService(uiAutomationService, visionService, activityOptions.BlockList),
     new InMemoryAuditLog(),
     new RiskPolicyService(),
     requireConfirmation);

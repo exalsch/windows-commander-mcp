@@ -67,6 +67,9 @@ public sealed class InputService : IInputService
 
     private void PasteText(string text)
     {
+        // Background UIA readers (activity tracker, pointer context) wait
+        // while this is held, so they cannot delay the target's clipboard read.
+        using var quiet = InputQuietGate.Hold();
         RunOnStaThread(() =>
         {
             var restoreClipboard = CaptureClipboard();
