@@ -31,8 +31,12 @@ public sealed class ToolDispatcher
     private readonly IAuditLog auditLog;
     private readonly IRiskPolicyService riskPolicy;
     // When true, high-risk tools are gated behind a local confirmation dialog.
-    // Disabled (unattended mode) for automated harness/CI runs.
+    // Disabled (unattended mode) for automated harness/CI runs. A calling
+    // session can also opt out for itself (ToolCallContext.Unattended).
     private readonly bool requireConfirmation;
+    // Describes this server instance and the calling session for
+    // get_server_info; supplied by the transport layer.
+    private readonly Func<ToolCallContext?, object>? serverInfoProvider;
     private readonly ComputerUseNotifier notifier = new();
 
     // Pause after raising a capture target to the foreground so the desktop
@@ -82,7 +86,8 @@ public sealed class ToolDispatcher
         IPointerContextService pointerContextService,
         IAuditLog auditLog,
         IRiskPolicyService riskPolicy,
-        bool requireConfirmation)
+        bool requireConfirmation,
+        Func<ToolCallContext?, object>? serverInfoProvider = null)
     {
         this.processService = processService;
         this.windowService = windowService;
@@ -106,6 +111,7 @@ public sealed class ToolDispatcher
         this.auditLog = auditLog;
         this.riskPolicy = riskPolicy;
         this.requireConfirmation = requireConfirmation;
+        this.serverInfoProvider = serverInfoProvider;
     }
 
     public object ListTools()
@@ -384,37 +390,40 @@ public sealed class ToolDispatcher
                 Tool("get_pointer_context", "Returns what the user is pointing at with the mouse: cursor position (virtual-screen pixels), its monitor (id, bounds, DPI scale), the window and process under the cursor, and the UI Automation element there (name, control type, automation id, bounds, value when cheap) with an element_ref that point_at, highlight_element, invoke_ui_element etc. accept. include_image adds a PNG crop of radius px around the cursor with the cursor marked by a crosshair. For password managers and private browsing windows only {blocked:true, processName} is returned (no element, no image). Read-only.",
                     Bool("include_image", "Also return a PNG crop around the cursor (default false)."),
                     Int("radius", "Half the side of the crop in pixels, 16..500 (default 200).")),
-                Tool("get_operation_history", "Returns a bounded audit log of recent tool executions.",
+                Tool("get_operation_history", "Returns a bounded audit log of recent tool executions. Each entry names the client session that made the call (sessionId, clientName); a shared instance serves several clients.",
                     Int("limit", "Maximum number of audit entries to return (default 50)."),
-                    Bool("include_sensitive_arguments", "Include raw tool arguments in the output when true."))
+                    Bool("include_sensitive_arguments", "Include raw tool arguments in the output when true.")),
+                Tool("get_server_info", "Returns which server instance this client talks to: name, version, mode (standalone = this client's own process, http = the shared instance every client uses), pid, instance id, start time, URL and session count, plus this client's session (id, transport stdio / http / bridge, client name, unattended). Read-only.")
             }
         };
     }
 
-    public async Task<object> CallToolAsync(string name, JsonElement? arguments, CancellationToken cancellationToken)
+    public async Task<object> CallToolAsync(string name, JsonElement? arguments, CancellationToken cancellationToken, ToolCallContext? context = null)
     {
         var startedAt = DateTimeOffset.UtcNow;
         var operationId = Guid.NewGuid().ToString("N");
         var args = ToDictionary(arguments);
         var risk = riskPolicy.Classify(name, args);
+        var sessionId = context?.SessionId;
+        var clientName = context?.ClientName;
 
         // High-risk tools (process kills, file writes/deletes, env and script
-        // execution) are gated behind a local confirmation dialog. The
-        // request_user_confirmation tool is the dialog itself, so gating it
-        // would be circular; it is always exempt.
-        if (requireConfirmation
-            && name != "request_user_confirmation"
-            && riskPolicy.RequiresConfirmation(name, args))
+        // execution) are gated behind a local confirmation dialog, unless the
+        // server or the calling session runs unattended. The
+        // request_user_confirmation tool is the dialog itself and is exempt.
+        if (ConfirmationGate.IsRequired(requireConfirmation, context, name, riskPolicy.RequiresConfirmation(name, args)))
         {
+            // Several clients can share one instance: name the one asking.
+            var who = context is null ? "the MCP client" : $"'{context.ClientLabel}'";
             var confirmation = controlIndicatorService.RequestUserConfirmation(
                 "windows-commander — confirm high-risk action",
-                $"Allow the '{name}' tool to run on this machine?",
+                $"Allow {who} to run the '{name}' tool on this machine?",
                 risk.ToString(),
                 null);
 
             if (confirmation.Decision != "approved")
             {
-                auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, $"blocked:{confirmation.Decision}", args, "High-risk action was not approved by the local user.", risk));
+                auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, $"blocked:{confirmation.Decision}", args, "High-risk action was not approved by the local user.", risk, sessionId, clientName));
                 return ToErrorResult($"Blocked: '{name}' is a high-risk action and the local user did not approve it ({confirmation.Decision}).");
             }
         }
@@ -427,8 +436,10 @@ public sealed class ToolDispatcher
 
         try
         {
-            var result = await DispatchAsync(name, arguments, cancellationToken);
-            auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, "success", args, null, risk));
+            var result = name == "get_server_info"
+                ? serverInfoProvider?.Invoke(context) ?? throw new InvalidOperationException("Server info is not available in this mode.")
+                : await DispatchAsync(name, arguments, cancellationToken);
+            auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, "success", args, null, risk, sessionId, clientName));
 
             return ToToolResult(result);
         }
@@ -438,7 +449,7 @@ public sealed class ToolDispatcher
             // result as isError=true rather than as a JSON-RPC protocol error.
             // This keeps the connection healthy and lets the caller see and
             // recover from the error (e.g. a missing or invalid argument).
-            auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, "error", args, exception.Message, risk));
+            auditLog.Record(new AuditEntry(operationId, name, startedAt, DateTimeOffset.UtcNow, "error", args, exception.Message, risk, sessionId, clientName));
 
             return ToErrorResult($"Tool '{name}' failed: {exception.Message}");
         }

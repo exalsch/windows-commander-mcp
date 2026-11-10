@@ -27,7 +27,8 @@ public sealed class ToolCallScheduler
         "get_foreground_window",
         "get_cursor_position",
         "get_operation_history",
-        "get_control_indicator_status"
+        "get_control_indicator_status",
+        "get_server_info"
     };
 
     private readonly IReadOnlySet<string> concurrentTools;

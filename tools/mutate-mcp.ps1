@@ -30,6 +30,8 @@ function Start-Server {
     $psi.FileName = $Exe
     # Harness cannot answer the high-risk confirmation dialog: run unattended.
     $psi.EnvironmentVariables["WINDOWS_COMMANDER_UNATTENDED"] = "1"
+    # Test this exe, never a shared --http instance it could bridge to.
+    $psi.EnvironmentVariables["WINDOWS_COMMANDER_STANDALONE"] = "1"
     # Character Map stands in for a password manager in the activity test:
     # its context must be recorded as blocked, with no title.
     $psi.EnvironmentVariables["WINDOWS_COMMANDER_ACTIVITY_BLOCKLIST"] = "process:charmap"

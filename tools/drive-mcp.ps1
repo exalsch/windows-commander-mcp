@@ -46,6 +46,8 @@ function Start-Server {
     $psi.FileName = $Exe
     # Harness cannot answer the high-risk confirmation dialog: run unattended.
     $psi.EnvironmentVariables["WINDOWS_COMMANDER_UNATTENDED"] = "1"
+    # Test this exe, never a shared --http instance it could bridge to.
+    $psi.EnvironmentVariables["WINDOWS_COMMANDER_STANDALONE"] = "1"
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     # Stderr is left attached to the console: redirecting it would require

@@ -33,6 +33,8 @@ function Start-Server {
     $psi.FileName = $Exe
     # Harness cannot answer the high-risk confirmation dialog: run unattended.
     $psi.EnvironmentVariables["WINDOWS_COMMANDER_UNATTENDED"] = "1"
+    # Test this exe, never a shared --http instance it could bridge to.
+    $psi.EnvironmentVariables["WINDOWS_COMMANDER_STANDALONE"] = "1"
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $false
@@ -164,7 +166,11 @@ try {
     Test-Tool $proc 'get_screen_details'  @{}                                                                | Out-Null
     Test-Tool $proc 'identify_screens'    @{}                                                                | Out-Null
     Test-Tool $proc 'get_screen_at_point' @{ x = 0; y = 0 }                                                  | Out-Null
-    Test-Tool $proc 'get_operation_history' @{ limit = 5 }                                                   | Out-Null
+    Test-Tool $proc 'get_operation_history' @{ limit = 5 } `
+        { param($p) @($p).Count -ge 1 -and (@($p)[0].sessionId -like 'stdio-*') -and @($p)[0].clientName -eq 'smoke-mcp' } | Out-Null
+    # A spawned stdio server is standalone (the harness sets STANDALONE=1).
+    Test-Tool $proc 'get_server_info' @{} `
+        { param($p) $p.mode -eq 'standalone' -and $p.session.transport -eq 'stdio' -and $p.session.clientName -eq 'smoke-mcp' -and $p.session.unattended -eq $true } | Out-Null
 
     Write-Host "--- processes / windows ------------------------------------" -ForegroundColor Yellow
     Test-Tool $proc 'list_processes' @{ sort_by_memory = $true }                                             | Out-Null
