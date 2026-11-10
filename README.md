@@ -109,8 +109,22 @@ that requires the .NET 10 Desktop Runtime on the host, pass
 
 ## MCP Client Configuration
 
-The server is a stdio MCP server: the MCP client launches the executable and
-talks to it over stdin/stdout. Point your client's `.mcp.json` at the
+The server speaks two transports:
+
+- **stdio** (default): the MCP client launches the executable and talks to it
+  over stdin/stdout.
+- **Streamable HTTP** (`--http`): one long-running **shared instance** that
+  every client uses. See [Shared instance](#shared-instance-http) below.
+
+With no shared instance running, each stdio client gets its own server
+process (standalone). When a shared instance runs, a stdio client's exe
+finds it and **bridges** to it automatically, so all clients share one
+activity timeline, one set of overlays and one audit log with no config
+change.
+
+### stdio
+
+Point your client's `.mcp.json` at the
 `WindowsCommander.McpServer.exe` you unzipped from the release package, using
 its full absolute path:
 
@@ -141,6 +155,82 @@ prompt for unattended or automated hosts, add an `env` block:
 }
 ```
 
+Through a bridge this setting applies to that client's session only, never
+to other clients of the shared instance. Set
+`WINDOWS_COMMANDER_STANDALONE=1` in `env` to keep a client on its own
+server process even when a shared instance runs.
+
+### Shared instance (HTTP)
+
+Start the shared instance in the interactive user session (it draws
+overlays, so it cannot be a Windows service):
+
+```powershell
+WindowsCommander.McpServer.exe --http                # http://127.0.0.1:47821/mcp
+WindowsCommander.McpServer.exe --http --port 47900   # another port
+WindowsCommander.McpServer.exe --status              # running? (exit 0 yes, 1 no)
+WindowsCommander.McpServer.exe --stop                # stop it cleanly
+```
+
+It is safe to start twice: a second `--http` exits with code 3 and names the
+running instance. It runs headless and logs to stderr; a launcher can start
+it with a hidden window (`Start-Process ... -WindowStyle Hidden`). Exit
+codes: 0 ok, 1 not running (`--status`/`--stop`), 2 bad arguments, 3 already
+running, 4 port in use, 5 start or stop failed.
+
+At first start it writes the discovery record
+`%LOCALAPPDATA%\WindowsCommander\http.json` (readable by the current user
+only) with `url`, `port`, `pid`, `token`, `version`, `startedAt`,
+`instanceId` and `running`. The bearer token stays the same across restarts;
+`--http --rotate-token` makes a new one. Read it with:
+
+```powershell
+(Get-Content "$env:LOCALAPPDATA\WindowsCommander\http.json" | ConvertFrom-Json).token
+```
+
+**Claude Code** (`.mcp.json`, or `claude mcp add --transport http windows-commander http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"`):
+
+```json
+{
+  "mcpServers": {
+    "windows-commander": {
+      "type": "http",
+      "url": "http://127.0.0.1:47821/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Claude Code expands environment variables in `.mcp.json`, so
+`"Authorization": "Bearer ${WINDOWS_COMMANDER_TOKEN}"` keeps the token out of
+the file.
+
+**Hermes** (`config.yaml`):
+
+```yaml
+mcp_servers:
+  windows-commander:
+    url: "http://127.0.0.1:47821/mcp"
+    headers:
+      Authorization: "Bearer <token>"
+```
+
+An HTTP client that must run without the confirmation dialog adds the header
+`Windows-Commander-Unattended: 1` (it is read at `initialize` and applies to
+that session only). Clients that keep their stdio config need no change:
+their exe bridges to the shared instance.
+
+`get_server_info` (and `_meta["windows-commander"]` in the `initialize`
+result) tells a client which instance it talks to: `mode` is `standalone`,
+`http` or (seen by a stdio client) `bridge`, plus the instance pid, URL and
+the client's own session.
+
+Security model, in short: binds `127.0.0.1` only; the `Host` header must be
+exactly `127.0.0.1:<port>` and any `Origin` header is refused (no web page
+can reach it, DNS rebinding included); every request needs the bearer token.
+Details in [`docs/safety.md`](docs/safety.md#shared-http-instance).
+
 ## Safety Model
 
 The safety layer is implemented and enabled by default.
@@ -152,22 +242,26 @@ The safety layer is implemented and enabled by default.
   deletes, environment changes, script execution) block on a local Win32
   confirmation dialog until the local user answers; a timeout counts as
   denied. Set `WINDOWS_COMMANDER_UNATTENDED=1` to bypass for automated hosts.
+  On the shared instance the bypass is decided per client session.
 - **Visual control indicators** — a per-monitor pulsing border overlay frames
   every screen during a computer-use action; high-risk actions glow orange
   with a ⚠ marker. The overlay never activates, so it cannot steal focus.
   Recent actions render as a labelled chip queue along the glow's top edge.
 - **Audio cue** — short non-intrusive sound on every computer-use call.
 - **Audit log** — every tool invocation is recorded in memory with its risk
-  level; sensitive argument names (`password`, `token`, `secret`, `key`) are
-  redacted.
+  level and the client session that made it; sensitive argument names
+  (`password`, `token`, `secret`, `key`) are redacted.
 
 See [`docs/safety.md`](docs/safety.md).
 
 ## Known Limitations
 
-- The activity timeline is per server process: each MCP client that starts
-  its own server has its own tracker (a shared single-instance transport is
-  planned).
+- The activity timeline, overlays and audit log are per server process.
+  Clients share them only through the shared instance (`--http`); without it,
+  each stdio client has its own.
+- A stdio client that bridges still runs the exe, so its folder stays locked
+  while the client is connected. Clients configured with `"type": "http"`
+  do not lock it.
 
 - `clipboard_access` supports the `text` format only; `html`,
   `file_drop_list`, and `image` are pending.
@@ -183,7 +277,7 @@ See [`docs/safety.md`](docs/safety.md).
 
 ```text
 src/
-  WindowsCommander.McpServer/   MCP stdio entry point and tool dispatcher
+  WindowsCommander.McpServer/   MCP entry point (stdio, --http, bridge) and tool dispatcher
   WindowsCommander.Core/        Shared models, interfaces, operation and safety contracts
   WindowsCommander.Windows/     Windows service implementations (P/Invoke, WPF/WinForms)
   WindowsCommander.Safety/      Risk classification and audit log
@@ -194,6 +288,7 @@ tools/
   smoke-mcp.ps1                 Read-only tool checks (plus no-draw annotation error paths)
   mutate-mcp.ps1                Side-effecting tools, self-cleaning
   drive-mcp.ps1                 End-to-end typing + annotation scenario, writes PNGs to artifacts/
+  http-mcp.ps1                  Shared HTTP instance: transport, security, bridge, cross-session state
   package-release.ps1           Build the release zip locally
 specs/
   initial_definition.md         Original target specification
@@ -220,15 +315,22 @@ the test harnesses below, which spawn a fresh server process each run.
 
 ## Test Harnesses
 
-Three PowerShell scripts drive the published exe directly over stdio JSON-RPC
+PowerShell scripts drive the published exe directly over stdio JSON-RPC
 without involving an MCP client. Each spawns its own server and shuts it
 down, so they do not require disconnecting an attached Claude Code session.
+The stdio harnesses set `WINDOWS_COMMANDER_STANDALONE=1`, so they always
+test the exe they start, never a shared instance.
 
 ```powershell
 pwsh tools/smoke-mcp.ps1    # fast: read-only checks, PASS/FAIL matrix
 pwsh tools/mutate-mcp.ps1   # side-effecting checks, self-cleaning
 pwsh tools/drive-mcp.ps1    # end-to-end typing + annotations, PNGs into artifacts/
+pwsh tools/http-mcp.ps1     # shared instance: HTTP, security, bridge, shared state
 ```
+
+`http-mcp.ps1` starts its own `--http` instance on port 47931 with its own
+discovery file, so it never touches a real shared instance (default port
+47821, default discovery file and mutex).
 
 Each script takes `-ServerExe <path>`. While MCP clients hold the default
 publish folder, publish to a separate folder and point the scripts at it:

@@ -31,7 +31,7 @@ works on the host.
 | `WindowsCommander.Safety` | Risk classification (`RiskPolicyService`) |
 | `WindowsCommander.Vision` | Screen capture, OCR, visual detection |
 | `WindowsCommander.Windows` | Windows service implementations (P/Invoke, WPF/WinForms) |
-| `WindowsCommander.McpServer` | The stdio JSON-RPC MCP server; `ToolDispatcher` maps ~60 tools |
+| `WindowsCommander.McpServer` | The MCP server (stdio, `--http` shared instance, stdio bridge); `ToolDispatcher` maps ~60 tools |
 | `tests/WindowsCommander.Tests` | xUnit tests |
 
 ## Build, test, publish
@@ -71,7 +71,16 @@ publish lock, kill it: `Get-Process WindowsCommander.McpServer | Stop-Process`.
 pwsh tools/smoke-mcp.ps1    # fast: which tools are broken right now? (read-only)
 pwsh tools/mutate-mcp.ps1   # the side-effecting tools, self-cleaning
 pwsh tools/drive-mcp.ps1    # deep: the end-to-end typing scenario
+pwsh tools/http-mcp.ps1     # shared instance: HTTP rules, security, bridge, shared state
 ```
+
+The stdio harnesses set `WINDOWS_COMMANDER_STANDALONE=1` on the server they
+spawn: without it the exe would bridge to a running shared instance and the
+harness would test that instance instead of the new build. Keep it in any
+new stdio harness. `http-mcp.ps1` (default exe: `artifacts\publish-dev`)
+starts its own `--http` instance on port 47931 with its own discovery file
+and mutex, so it never collides with a real shared instance. It is read-only
+apart from one small box it draws and clears; run it with smoke.
 
 - **`smoke-mcp.ps1`** — runs every *read-only* tool once (35 checks) and prints
   a PASS/FAIL matrix plus a one-line summary. Best first check after any
@@ -204,12 +213,15 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
   highlighted, capped at 5. Because each action is its own chip, a screenshot
   caught mid-render shows fewer chips rather than one label misattributed to
   the wrong action.
-- `smoke-mcp.ps1`: 53 read-only checks verified against a live desktop (incl.
+- `smoke-mcp.ps1`: 54 read-only checks verified against a live desktop (incl.
   annotation error paths, the activity timeline and pointer context).
 - Screen presence: annotations (`point_at`, `mark_area`, `highlight_element`,
   `clear_annotations`), the activity timeline (`get_current_context`,
   `get_activity`, `wait_for_context_change`) and `get_pointer_context`. Concurrent
   `tools/call` handling. Per-monitor DPI awareness (V2).
+- Shared instance: Streamable HTTP transport (`--http`), single instance,
+  discovery record, stdio bridge, per-session unattended and audit client.
+  `http-mcp.ps1`: 40 checks verified (10.11.2026).
 - `mutate-mcp.ps1`: 47 mutating checks verified (window state, input
   injection, UI Automation actions, file writes, env vars, process control),
   plus a capture *bring-to-front* check: a minimized target is raised before a
@@ -223,9 +235,48 @@ which counts as denied).
 
 Automated runs cannot answer a dialog, so the server reads
 `WINDOWS_COMMANDER_UNATTENDED` — set it to `1`/`true` to disable gating. All
-three `tools/*.ps1` harnesses set it on the server process they spawn. A real
+three stdio harnesses set it on the server process they spawn. A real
 Claude Code session runs **gated** unless you add the variable to `.mcp.json`'s
 `env` block.
+
+The bypass is **per client session** (`ToolCallContext.Unattended`, checked by
+`ConfirmationGate.IsRequired`), never per process: a bridged stdio exe sends
+its own env value as `Windows-Commander-Unattended` with `initialize`; an HTTP
+client sends that header itself. The `--http` instance ignores the variable
+in its own environment. Do not add any process-wide bypass to the shared
+instance. Details: docs/safety.md.
+
+## Shared instance (HTTP) and stdio bridge
+
+- `--http [--port N] [--rotate-token]` (`HttpHost`): one long-running instance
+  on `http://127.0.0.1:N/mcp` (default 47821). `--status` and `--stop` talk to
+  it. Exit codes in `CommandLine.cs` (`ExitCodes`).
+- Transport: `Http/HttpTransportServer.cs` on a `TcpListener` bound to
+  `IPAddress.Loopback` with a small HTTP/1.1 parser (`Http/HttpWire.cs`).
+  Not Kestrel (adds the 28,5 MB ASP.NET Core framework to the self-contained
+  publish), not HttpListener (http.sys listens on every address and filters
+  only by Host). Keep the parser strict; do not add a permissive path.
+- `Http/RequestGate.cs` runs before routing: Host exactly `127.0.0.1:<port>`,
+  no `Origin`, bearer token (constant time). Never log header values.
+- `McpRequestHandler` answers every MCP method for stdio and HTTP alike;
+  one `ToolCallScheduler` serves all sessions. A transport only moves bytes.
+- Discovery record `http.json` (`Http/DiscoveryFile.cs`, override
+  `WINDOWS_COMMANDER_DISCOVERY_FILE`): current-user-only ACL, atomic write,
+  `running:false, pid:0` on clean shutdown (token kept). Single instance:
+  `Http/SingleInstanceLock.cs` (`Local\` mutex named from the discovery path,
+  held on its own thread).
+- Bridge (`Bridge/StdioHttpBridge.cs`): in stdio mode, if
+  `SharedInstanceClient.FindLiveAsync` finds a live instance and
+  `WINDOWS_COMMANDER_STANDALONE` is not set, the exe proxies stdin/stdout to
+  it and builds no services. Each line is posted on its own task (no
+  head-of-line blocking); bodies pass through, ids untouched. On 404 or
+  connection refused it replays the client's initialize against the
+  rediscovered instance and retries once.
+- `get_server_info` / `initialize._meta["windows-commander"]`: `mode` is
+  `standalone`, `http`, or `bridge` (rewritten by the bridge).
+- Live MCP clients run the exe from the default publish folder. While you
+  develop, publish to `artifacts\publish-dev` and test with
+  `http-mcp.ps1`; never stop a real shared instance or its clients.
 
 ## Next to test / verify
 

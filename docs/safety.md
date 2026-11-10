@@ -16,6 +16,9 @@ Each tool call dispatched through the MCP server records:
 - Redacted arguments
 - Error summary, when applicable
 - Risk level
+- Session id and client name (`initialize.params.clientInfo.name`) of the
+  client that made the call. On the shared instance one log holds the calls
+  of every client; a standalone stdio server records `stdio-<id>`.
 
 Audit history is in-memory and available through `get_operation_history`.
 Every tool is recorded, including the low-risk screen-presence tools below.
@@ -48,8 +51,27 @@ shell launch, and window mutation actions.
 ### Confirmation Dialog
 
 High-risk tools block on a local confirmation dialog (Enter or Space allows,
-Esc or the close box denies, a timeout denies) before they run. Set
-`WINDOWS_COMMANDER_UNATTENDED=1` to bypass it for automated hosts.
+Esc or the close box denies, a timeout denies) before they run. The dialog
+names the client that asks. Set `WINDOWS_COMMANDER_UNATTENDED=1` to bypass
+it for automated hosts.
+
+The bypass is a property of **one client session**, never of the process
+(`ConfirmationGate.IsRequired`, decided per call from the session):
+
+| How the client connects | How it asks for unattended | Scope |
+|---|---|---|
+| stdio, standalone | `WINDOWS_COMMANDER_UNATTENDED=1` in its env | its own server process |
+| stdio, bridged to the shared instance | `WINDOWS_COMMANDER_UNATTENDED=1` in its env; the bridge sends it as `Windows-Commander-Unattended: 1` with `initialize` | that session only |
+| HTTP | header `Windows-Commander-Unattended: 1`, or `initialize.params._meta["windows-commander/unattended"]: true` | that session only |
+
+The default is attended. The shared instance ignores
+`WINDOWS_COMMANDER_UNATTENDED` in its own environment (it warns on stderr),
+so whichever client or launcher started it cannot switch the gate off for
+everyone. `get_server_info` shows the calling session's `unattended` value.
+
+Any holder of the bearer token can open an unattended session. That gives no
+more power than the token already does: anyone who can read the token (the
+same Windows user) can also start the exe standalone with the variable set.
 
 ### Visual and Audio Cues
 
@@ -146,8 +168,52 @@ blocked window it returns `{ blocked: true, window: { processName } }` only,
 with no element and no image, even when `include_image` is set. The value of
 a password field under the cursor is never returned.
 
-The timeline is **per server process**: each MCP client that starts its own
-server has its own tracker and timeline.
+The timeline is **per server process**: each standalone stdio server has its
+own tracker and timeline. All clients of the shared instance (HTTP or
+bridged stdio) read the one timeline of that instance.
+
+## Shared HTTP Instance
+
+`WindowsCommander.McpServer.exe --http` runs one instance that every client
+shares. It owns the desktop services (activity tracker, overlays, audit log,
+confirmation dialog, control indicators); a bridged stdio exe runs none of
+them. Its security model:
+
+- **Loopback only.** It binds `127.0.0.1` (IPv4 loopback) with exclusive
+  address use. It never binds `0.0.0.0` or `::`; `localhost` is not used
+  because it can resolve to `::1`. A connection from a non-loopback address
+  is dropped.
+- **Host check (DNS rebinding).** The `Host` header must be exactly
+  `127.0.0.1:<port>`, otherwise 403. A rebinding attack points an attacker's
+  domain at 127.0.0.1, so its requests carry that domain as `Host`.
+- **No browsers.** Any `Origin` header (even `null`), or a `Sec-Fetch-Site`
+  other than `none`, is refused with 403. MCP clients send neither.
+- **Bearer token.** Every request needs `Authorization: Bearer <token>`,
+  compared in constant time; otherwise 401. The token (256 random bits,
+  base64url) is created at first start and kept in the discovery record,
+  so clients configured with it keep working across restarts.
+  `--rotate-token` makes a new one. The token is never logged; `--status`
+  does not print it.
+- **Discovery record.** `%LOCALAPPDATA%\WindowsCommander\http.json` (override:
+  `WINDOWS_COMMANDER_DISCOVERY_FILE`) holds url, port, pid, token, version,
+  startedAt, instanceId and running. It is written atomically with a
+  protected ACL that grants the current user only (no inherited entries).
+  Clean shutdown sets `running: false` and `pid: 0` and keeps the token.
+  A client treats a record as stale unless it says running, its pid is alive
+  and was not reused, and `/health` answers with that pid for the token.
+- **Single instance.** A `Local\` named mutex (per logon session, derived
+  from the discovery file path) allows one `--http` instance; a second start
+  exits with code 3.
+- **Sessions.** `Mcp-Session-Id` values are 128 random bits. A session ends
+  on `DELETE`, when the bridge's client disconnects, at shutdown, or when
+  more than 256 sessions exist (least recently used first). Ending a session
+  cancels its long polls.
+- **One serial lane for all clients.** Desktop-driving tools from different
+  clients run one at a time in arrival order (`ToolCallScheduler`), so two
+  clients' input never interleaves.
+- **Headless, interactive session.** It must run in the logged-on user's
+  session (it draws overlays and shows the confirmation dialog). It is not a
+  Windows service: services run in session 0 and cannot draw on the desktop.
 
 ## Pending Safety Features
 
@@ -170,7 +236,7 @@ These planned safety features are not implemented yet:
 Each `tools/call` runs through:
 
 1. Classify operation risk.
-2. Apply the confirmation policy (high risk, unless unattended).
+2. Apply the confirmation policy (high risk, unless the calling session is unattended).
 3. Show visual/acoustic control indicators for computer-use tools.
 4. Validate arguments and execute the operation.
 5. Normalize result/errors (`isError` results, never protocol errors).
