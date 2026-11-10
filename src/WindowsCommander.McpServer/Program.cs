@@ -15,6 +15,12 @@ switch (options.Mode)
 
     case LaunchMode.Http:
         return await HttpHost.RunAsync(options);
+
+    case LaunchMode.Status:
+        return await HttpHost.StatusAsync();
+
+    case LaunchMode.Stop:
+        return await HttpHost.StopAsync();
 }
 
 // High-risk tools are gated behind a local confirmation dialog by default.

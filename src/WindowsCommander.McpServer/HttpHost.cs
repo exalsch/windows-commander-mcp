@@ -23,6 +23,18 @@ internal static class HttpHost
             Console.Error.WriteLine("windows-commander: WINDOWS_COMMANDER_UNATTENDED is ignored in --http mode; each client session states it at initialize (see docs/safety.md).");
         }
 
+        // One instance per user session and discovery file. A second start
+        // (from any launcher) exits at once with a clear message.
+        using var instanceLock = SingleInstanceLock.TryAcquire(SingleInstanceLock.MutexNameFor(discoveryPath));
+        if (instanceLock is null)
+        {
+            var running = DiscoveryFile.Read(discoveryPath);
+            Console.Error.WriteLine(running is not null && DiscoveryFile.IsLive(running, DiscoveryFile.GetProcessStartTime)
+                ? $"windows-commander: a shared instance is already running (pid {running.Pid}, {running.Url}). Use --stop to stop it."
+                : $"windows-commander: another --http instance is starting or running for {discoveryPath}.");
+            return ExitCodes.AlreadyRunning;
+        }
+
         System.Net.Sockets.TcpListener listener;
         try
         {
@@ -98,6 +110,51 @@ internal static class HttpHost
         }
 
         return ExitCodes.Ok;
+    }
+
+    /// <summary><c>--status</c>: prints the shared instance (never the token). Exit 0 running, 1 not.</summary>
+    public static async Task<int> StatusAsync()
+    {
+        var discoveryPath = DiscoveryFile.ResolvePath(Environment.GetEnvironmentVariable);
+        var record = await SharedInstanceClient.FindLiveAsync(discoveryPath, TimeSpan.FromSeconds(2));
+        if (record is null)
+        {
+            Console.WriteLine($"not running (discovery record: {discoveryPath})");
+            return ExitCodes.NotRunning;
+        }
+
+        Console.WriteLine($"running: {record.Url} pid {record.Pid} version {record.Version} since {record.StartedAt:u}");
+        Console.WriteLine($"discovery record: {discoveryPath}");
+        return ExitCodes.Ok;
+    }
+
+    /// <summary><c>--stop</c>: asks the shared instance to shut down cleanly.</summary>
+    public static async Task<int> StopAsync()
+    {
+        var discoveryPath = DiscoveryFile.ResolvePath(Environment.GetEnvironmentVariable);
+        var record = await SharedInstanceClient.FindLiveAsync(discoveryPath, TimeSpan.FromSeconds(2));
+        if (record is null)
+        {
+            Console.Error.WriteLine("windows-commander: no shared instance is running.");
+            return ExitCodes.NotRunning;
+        }
+
+        try
+        {
+            if (await SharedInstanceClient.StopAsync(record, TimeSpan.FromSeconds(10)))
+            {
+                Console.Error.WriteLine($"windows-commander: stopped the shared instance (pid {record.Pid}).");
+                return ExitCodes.Ok;
+            }
+        }
+        catch (Exception exception) when (exception is System.Net.Http.HttpRequestException or TaskCanceledException)
+        {
+            Console.Error.WriteLine($"windows-commander: cannot reach the shared instance: {exception.Message}");
+            return ExitCodes.StartFailed;
+        }
+
+        Console.Error.WriteLine($"windows-commander: the shared instance (pid {record.Pid}) did not stop in time.");
+        return ExitCodes.StartFailed;
     }
 
     /// <summary>Turns termination signals into a cancellation, so shutdown runs the cleanup.</summary>
