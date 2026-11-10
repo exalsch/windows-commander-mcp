@@ -84,7 +84,22 @@ pwsh tools/drive-mcp.ps1    # deep: the end-to-end typing scenario
   `focus_window` → clear → `type_text` → `capture_screen` →
   `capture_screen_region`. Screenshots land in `artifacts/`.
 
-Iterate with: **edit → publish → run harness → read the PNGs / matrix**.
+Iterate with: **edit → build → xUnit (+ smoke) → read the matrix**.
+
+**Run the desktop harnesses in batches, not after every change.** The user
+works on this machine while you test. `mutate-mcp.ps1` and `drive-mcp.ps1`
+open Notepad windows, steal focus, inject input and draw overlays, which
+interrupts the user and makes their typing go into the wrong window.
+
+1. While you iterate, use `dotnet test` and `smoke-mcp.ps1` only. They are
+   read-only and do not take focus.
+2. Run `mutate-mcp.ps1` and `drive-mcp.ps1` once, at the end of a step,
+   after the step builds and its xUnit tests pass. Collect all the fixes for
+   that step first, then run them together.
+3. If a desktop harness fails, fix all the failures you can see, then run it
+   again. Do not run it again for each single fix.
+4. Run a single harness scenario only when you cannot find the cause of a
+   failure without it.
 
 **Publish to a separate folder while MCP clients run.** Live Claude Code /
 AiDesktopCompanion sessions lock the default `publish/` folder - do not kill
@@ -348,6 +363,9 @@ covered by `smoke-mcp.ps1`'s "agent-efficiency features" section:
   probe). A longer restore delay (1500 ms) did not help, no other process wrote the
   clipboard while idle, and Ctrl+A / Delete via `send_hotkey` / `keyboard_action` do
   land. Drive step 7b fails when it happens; step 9 retries its setup paste.
+  Probable cause, from the user: they were typing on the same machine while
+  the harness ran, which moves focus and interleaves keystrokes with the
+  paste. Retest this with no user input before you treat it as a server bug.
 
 ## Focus and user prompts
 
