@@ -188,6 +188,32 @@ public interface IVisionService
     /// behind whatever sits on top of it.
     /// </summary>
     long? TryResolveCaptureWindowHandle(string target, long? windowHandle);
+
+    /// <summary>
+    /// Finds <paramref name="query"/> on screen with on-device OCR and returns
+    /// the best word-level match. Reads the pixels the user actually sees
+    /// (a screen scrape, not PrintWindow), because an annotation is drawn on
+    /// screen. <paramref name="windowHandle"/> limits the search to that
+    /// window's rectangle; without it every monitor is read separately.
+    /// Matches whose centre falls inside an <paramref name="exclude"/>
+    /// rectangle (e.g. labels of annotations already on screen) are skipped.
+    /// </summary>
+    Task<TextLocateResult> LocateTextAsync(string query, long? windowHandle, IReadOnlyList<RectBounds>? exclude);
+}
+
+/// <summary>
+/// On-screen annotations the agent draws to show the user something: an
+/// arrow, a frame, a spotlight. Click-through, topmost, never focused. These
+/// are not computer-use actions and do not trigger the activity glow.
+/// </summary>
+public interface IAnnotationService
+{
+    Task<AnnotationResult> PointAtAsync(Annotations.AnnotationTarget target, string? label, string? color, int? durationMs, CancellationToken cancellationToken);
+
+    Task<AnnotationResult> MarkAreaAsync(Annotations.AnnotationTarget target, string? style, string? label, string? color, int? durationMs, CancellationToken cancellationToken);
+
+    // Removes one annotation by id, or every annotation when id is null.
+    ClearAnnotationsResult ClearAnnotations(string? id);
 }
 
 public interface IUiAutomationService
@@ -201,6 +227,10 @@ public interface IUiAutomationService
     UiActionResult SetUiValue(string elementRef, string value);
 
     UiElementDetails GetUiElementDetails(string elementRef);
+
+    // The element behind an element_ref with its current bounds, without the
+    // child walk GetUiElementDetails does. Throws for an unknown reference.
+    UiElementInfo GetUiElement(string elementRef);
 
     // The element that currently has keyboard focus, system-wide. Its
     // ElementRef can be passed to invoke_ui_element / set_ui_value.

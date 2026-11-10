@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows.Forms;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using WindowsCommander.Core.Annotations;
 using WindowsCommander.Core.Models;
 using WindowsCommander.Core.Services;
 using WindowsCommander.Windows.Native;
@@ -89,32 +90,115 @@ public sealed class VisionService : IVisionService
         }
 
         using var bitmap = windowBitmap ?? CaptureRegionBitmap(resolvedRegion);
+        var (lines, combinedText) = await RecognizeAsync(engine, bitmap, resolvedRegion);
+        var blocks = lines
+            .Select(line => new OcrTextBlock(line.Text, 1.0, TextMatchSelector.Union(line.Words.Select(word => word.Bounds))))
+            .ToArray();
 
+        // Windows.Media.Ocr does not expose a per-line confidence score.
+        return new OcrResult(blocks, combinedText, resolvedRegion, DateTimeOffset.UtcNow);
+    }
+
+    public async Task<TextLocateResult> LocateTextAsync(string query, long? windowHandle, IReadOnlyList<RectBounds>? exclude)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            throw new ArgumentException("Text to locate must not be empty.");
+        }
+
+        var engine = GetOcrEngine();
+
+        // What the user sees: a screen scrape. A window scope reads only that
+        // window's rectangle; otherwise each monitor is read on its own, since
+        // one virtual-desktop image would be downscaled past legibility.
+        IReadOnlyList<RectBounds> regions;
+        if (windowHandle is not null)
+        {
+            var handle = new IntPtr(windowHandle.Value);
+            if (!NativeMethods.GetWindowRect(handle, out var rect))
+            {
+                throw new ArgumentException($"Window handle was not found: {windowHandle}");
+            }
+
+            if (NativeMethods.IsIconic(handle))
+            {
+                throw new ArgumentException($"Window {windowHandle} is minimized, so its text is not on screen.");
+            }
+
+            var windowRegion = ClipToVirtualScreen(new RectBounds(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top));
+            if (windowRegion is null)
+            {
+                throw new ArgumentException($"Window {windowHandle} is not on any screen.");
+            }
+
+            regions = new[] { windowRegion };
+        }
+        else
+        {
+            regions = Screen.AllScreens
+                .Select(screen => new RectBounds(screen.Bounds.X, screen.Bounds.Y, screen.Bounds.Width, screen.Bounds.Height))
+                .ToArray();
+        }
+
+        var allLines = new List<OcrLineBox>();
+        foreach (var region in regions)
+        {
+            using var bitmap = CaptureRegionBitmap(region);
+            var (lines, _) = await RecognizeAsync(engine, bitmap, region);
+            allLines.AddRange(lines);
+        }
+
+        var match = TextMatchSelector.Select(allLines, query, exclude);
+        return new TextLocateResult(match, allLines.Count, regions);
+    }
+
+    // Runs OCR over a captured bitmap whose top-left sits at region's origin
+    // and returns its lines with word bounds in virtual-screen coordinates.
+    private static async Task<(IReadOnlyList<OcrLineBox> Lines, string Text)> RecognizeAsync(WinRtOcr.OcrEngine engine, System.Drawing.Bitmap bitmap, RectBounds region)
+    {
         // OcrEngine rejects images longer than MaxImageDimension on a side.
         // Scale down to fit and divide the result rects back up by the factor.
         var maxDimension = (int)WinRtOcr.OcrEngine.MaxImageDimension;
         var longestSide = Math.Max(bitmap.Width, bitmap.Height);
         var scale = longestSide > maxDimension ? (double)maxDimension / longestSide : 1.0;
 
-        var softwareBitmap = scale < 1.0
-            ? await ToSoftwareBitmapAsync(bitmap, scale)
-            : await ToSoftwareBitmapAsync(bitmap, 1.0);
-
+        var softwareBitmap = await ToSoftwareBitmapAsync(bitmap, scale);
         try
         {
             var recognized = await engine.RecognizeAsync(softwareBitmap);
-            var blocks = recognized.Lines
-                .Select(line => ToBlock(line, resolvedRegion, scale))
-                .Where(block => block is not null)
-                .Select(block => block!)
+            var lines = recognized.Lines
+                .Where(line => line.Words.Count > 0)
+                .Select(line => new OcrLineBox(
+                    line.Text,
+                    line.Words.Select(word => new OcrWordBox(word.Text, ToScreen(word.BoundingRect, region, scale))).ToArray()))
                 .ToArray();
-
-            return new OcrResult(blocks, recognized.Text ?? string.Empty, resolvedRegion, DateTimeOffset.UtcNow);
+            return (lines, recognized.Text ?? string.Empty);
         }
         finally
         {
             softwareBitmap.Dispose();
         }
+    }
+
+    // Maps a bitmap-relative OCR rect back to virtual-screen coordinates: undo
+    // the scale, then offset by the captured region's origin.
+    private static RectBounds ToScreen(global::Windows.Foundation.Rect rect, RectBounds region, double scale)
+    {
+        return new RectBounds(
+            region.X + (int)Math.Round(rect.X / scale),
+            region.Y + (int)Math.Round(rect.Y / scale),
+            (int)Math.Round(rect.Width / scale),
+            (int)Math.Round(rect.Height / scale));
+    }
+
+    private static RectBounds? ClipToVirtualScreen(RectBounds region)
+    {
+        var virtualScreen = SystemInformation.VirtualScreen;
+        var left = Math.Max(region.X, virtualScreen.Left);
+        var top = Math.Max(region.Y, virtualScreen.Top);
+        var right = Math.Min(region.Right, virtualScreen.Right);
+        var bottom = Math.Min(region.Bottom, virtualScreen.Bottom);
+        return right > left && bottom > top ? new RectBounds(left, top, right - left, bottom - top) : null;
     }
 
     private WinRtOcr.OcrEngine GetOcrEngine()
@@ -166,37 +250,6 @@ public sealed class VisionService : IVisionService
         var converted = SoftwareBitmap.Convert(decoded, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
         decoded.Dispose();
         return converted;
-    }
-
-    // Collapses an OCR line into a text block, mapping its bitmap-relative
-    // bounds back into virtual-screen coordinates.
-    private static OcrTextBlock? ToBlock(WinRtOcr.OcrLine line, RectBounds region, double scale)
-    {
-        if (line.Words.Count == 0)
-        {
-            return null;
-        }
-
-        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
-        foreach (var word in line.Words)
-        {
-            var rect = word.BoundingRect;
-            minX = Math.Min(minX, rect.X);
-            minY = Math.Min(minY, rect.Y);
-            maxX = Math.Max(maxX, rect.X + rect.Width);
-            maxY = Math.Max(maxY, rect.Y + rect.Height);
-        }
-
-        // Rects are relative to the (possibly scaled) captured bitmap: undo the
-        // scale, then offset by the region origin to reach screen coordinates.
-        var bounds = new RectBounds(
-            region.X + (int)Math.Round(minX / scale),
-            region.Y + (int)Math.Round(minY / scale),
-            (int)Math.Round((maxX - minX) / scale),
-            (int)Math.Round((maxY - minY) / scale));
-
-        // Windows.Media.Ocr does not expose a per-line confidence score.
-        return new OcrTextBlock(line.Text, 1.0, bounds);
     }
 
     public VisualDetectionResult DetectVisualElements(string target, long? windowHandle, RectBounds? region, IReadOnlyList<string>? elementTypes)

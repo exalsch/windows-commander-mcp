@@ -39,6 +39,12 @@ test harnesses on every change (`tools/smoke-mcp.ps1`, `tools/mutate-mcp.ps1`,
 - **File system & shell** — list, read, write, copy/move/delete, file
   properties with optional SHA256/SHA1/MD5 hashes, open paths, show in
   Explorer, search files.
+- **Screen presence** - `point_at` draws an arrow with a label at a point,
+  a UI Automation element or OCR-located text; `mark_area` /
+  `highlight_element` frame an area as a box, spotlight or underline;
+  `clear_annotations` removes them. Click-through, never focused, correct on
+  every monitor and DPI scaling, and not treated as computer use (no glow,
+  no chime).
 - **Asking the user** - `ask_user` shows a topmost dialog with custom
   buttons and an optional text field and returns the answer; it closes
   itself on timeout.
@@ -171,9 +177,9 @@ src/
 tests/
   WindowsCommander.Tests/       xUnit tests
 tools/
-  smoke-mcp.ps1                 35 read-only tool checks
+  smoke-mcp.ps1                 Read-only tool checks (plus no-draw annotation error paths)
   mutate-mcp.ps1                Side-effecting tools, self-cleaning
-  drive-mcp.ps1                 End-to-end typing scenario, writes PNGs to artifacts/
+  drive-mcp.ps1                 End-to-end typing + annotation scenario, writes PNGs to artifacts/
   package-release.ps1           Build the release zip locally
 specs/
   initial_definition.md         Original target specification
@@ -205,10 +211,23 @@ without involving an MCP client. Each spawns its own server and shuts it
 down, so they do not require disconnecting an attached Claude Code session.
 
 ```powershell
-pwsh tools/smoke-mcp.ps1    # fast: 35 read-only checks, PASS/FAIL matrix
-pwsh tools/mutate-mcp.ps1   # 25 side-effecting checks, self-cleaning
-pwsh tools/drive-mcp.ps1    # end-to-end typing + capture into artifacts/
+pwsh tools/smoke-mcp.ps1    # fast: read-only checks, PASS/FAIL matrix
+pwsh tools/mutate-mcp.ps1   # side-effecting checks, self-cleaning
+pwsh tools/drive-mcp.ps1    # end-to-end typing + annotations, PNGs into artifacts/
 ```
+
+Each script takes `-ServerExe <path>`. While MCP clients hold the default
+publish folder, publish to a separate folder and point the scripts at it:
+
+```powershell
+dotnet publish src/WindowsCommander.McpServer/WindowsCommander.McpServer.csproj -c Release -r win-x64 -o artifacts\publish-dev
+pwsh tools/smoke-mcp.ps1 -ServerExe artifacts\publish-dev\WindowsCommander.McpServer.exe
+```
+
+The harnesses close every running Notepad first, then open their own file
+(`%TEMP%\wc-harness-<name>.txt`) and act only on that tab. Modern Notepad
+restores the previous session's tabs, and the harnesses must never type into
+one of them.
 
 ## Run Locally (raw stdio)
 
@@ -233,6 +252,7 @@ See [`docs/testing.md`](docs/testing.md) for manual test cases.
 - Keep MCP tool handlers thin; keep Windows-specific APIs behind services.
 - Make destructive and computer-control operations observable and auditable.
 - Use Windows virtual-screen coordinates consistently for input, capture,
-  and overlays.
+  and overlays. The process is per-monitor DPI aware (V2), so every
+  coordinate is a physical pixel on every monitor, whatever its scaling.
 - Prefer local Windows/.NET-compatible dependencies; no cloud OCR or vision
   services.

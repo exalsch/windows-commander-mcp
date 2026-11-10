@@ -12,6 +12,9 @@
     3. focus_window -> bring it to the foreground
     4. type_text    -> inject the test string
     5. capture_screen -> save a PNG of the result for visual inspection
+  then the annotation scenario (point_at / mark_area / highlight_element on
+  the same Notepad, point_at on a secondary monitor, clear_annotations, and a
+  no-draw error path), each shot saved as artifacts/annotate-*.png.
 
   Every JSON-RPC response is printed. The screenshot is written to disk so the
   caller can open it. Exit code is 0 only if every step's result is non-error.
@@ -97,7 +100,12 @@ Write-Host "1. Resetting Notepad..." -ForegroundColor Cyan
 Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 # Launch by explicit path: 'notepad' on PATH may resolve to a Git/MSYS shim or
 # an App Execution Alias, neither of which produces a class 'Notepad' window.
-Start-Process "$env:SystemRoot\System32\notepad.exe"
+# Open a harness-owned file: modern Notepad restores the user's previous tabs,
+# and Ctrl+A / Delete / typing must only ever hit the harness tab, never one of
+# the user's. The window is resolved by this file name in its title.
+$harnessFile = Join-Path $env:TEMP 'wc-harness-drive.txt'
+Set-Content -Path $harnessFile -Value '' -NoNewline
+Start-Process "$env:SystemRoot\System32\notepad.exe" -ArgumentList "`"$harnessFile`""
 
 $proc = Start-Server -Exe $ServerExe
 try {
@@ -111,7 +119,7 @@ try {
     Send-Notification -Proc $proc -Method 'notifications/initialized'
 
     Write-Host "3. wait_for_window (class 'Notepad' = Microsoft Notepad, not Notepad++)..." -ForegroundColor Cyan
-    $wait = Invoke-Tool -Proc $proc -Name 'wait_for_window' -Arguments @{ class_name = 'Notepad'; timeout_ms = 12000 }
+    $wait = Invoke-Tool -Proc $proc -Name 'wait_for_window' -Arguments @{ class_name = 'Notepad'; title_contains = 'wc-harness-drive'; timeout_ms = 12000 }
     $window = Get-TextContent $wait | ConvertFrom-Json
     Write-Host "   $(Get-TextContent $wait)"
     $hwnd = $window.hwnd
@@ -173,9 +181,75 @@ try {
     [System.IO.File]::WriteAllBytes($ShotFullPath, [Convert]::FromBase64String($regionImg.data))
     Write-Host "   screenshot saved: $ShotFullPath ($((Get-Item $ShotFullPath).Length) bytes)" -ForegroundColor Green
 
+    # --- annotation scenario ------------------------------------------------
+    # The agent points at things on the user's screen. Annotations are
+    # separate click-through overlay windows, so the shots below are screen
+    # scrapes (capture_screen_region / screen-N): a window capture via
+    # PrintWindow would show only Notepad's own pixels, without the overlays.
+    Write-Host "9. annotations on Notepad (point_at text + mark_area text)..." -ForegroundColor Cyan
+    Invoke-Tool -Proc $proc -Name 'move_resize_window' -Arguments @{ window_handle = $hwnd; x = 200; y = 160; width = 980; height = 560 } | Out-Null
+    Invoke-Tool -Proc $proc -Name 'focus_window' -Arguments @{ window_handle = $hwnd } | Out-Null
+    Invoke-Tool -Proc $proc -Name 'send_hotkey' -Arguments @{ modifiers = @('ctrl'); key = 'a' } | Out-Null
+    Invoke-Tool -Proc $proc -Name 'type_text' -Arguments @{ text = "Annotate this line.`nThe arrow must point at Pinpoint here." } | Out-Null
+    Start-Sleep -Milliseconds 600
+    $nb = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'find_window' -Arguments @{ class_name = 'Notepad' }) | ConvertFrom-Json) |
+        Where-Object { [int64]$_.hwnd -eq [int64]$hwnd } | Select-Object -First 1
+    $wr = $nb.boundingRect
+
+    $pa = Get-TextContent (Invoke-Tool -Proc $proc -Name 'point_at' -Arguments @{ text = 'Pinpoint'; window = $hwnd; label = 'point_at: text "Pinpoint"' }) | ConvertFrom-Json
+    Write-Host "   point_at  -> id $($pa.id) rect $($pa.rect | ConvertTo-Json -Compress) arrow $($pa.arrow.direction) match '$($pa.textMatch.matchedText)'"
+    $inWindow = $pa.rect.x -ge $wr.x -and $pa.rect.y -ge $wr.y -and ($pa.rect.x + $pa.rect.width) -le ($wr.x + $wr.width) -and ($pa.rect.y + $pa.rect.height) -le ($wr.y + $wr.height)
+    if (-not $inWindow) { throw "point_at resolved 'Pinpoint' outside the Notepad window." }
+    $ma = Get-TextContent (Invoke-Tool -Proc $proc -Name 'mark_area' -Arguments @{ text = 'Annotate'; window = $hwnd; label = 'mark_area: box'; color = 'Orange' }) | ConvertFrom-Json
+    Write-Host "   mark_area -> id $($ma.id) rect $($ma.rect | ConvertTo-Json -Compress) style $($ma.style)"
+    Start-Sleep -Milliseconds 700
+    $shotA = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
+    $pathA = Join-Path (Split-Path $ShotPath) 'annotate-notepad.png'
+    [System.IO.File]::WriteAllBytes($pathA, [Convert]::FromBase64String(($shotA.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
+    Write-Host "   screenshot saved: $pathA" -ForegroundColor Green
+
+    Write-Host "10. highlight_element (spotlight on Notepad's Document)..." -ForegroundColor Cyan
+    $cleared = Get-TextContent (Invoke-Tool -Proc $proc -Name 'clear_annotations' -Arguments @{}) | ConvertFrom-Json
+    if (@($cleared.cleared).Count -ne 2) { throw "clear_annotations should have cleared 2, cleared: $($cleared.cleared -join ',')" }
+    $doc = (Get-TextContent (Invoke-Tool -Proc $proc -Name 'find_ui_element' -Arguments @{ hwnd = $hwnd; control_type = 'Document' }) | ConvertFrom-Json) | Select-Object -First 1
+    $he = Get-TextContent (Invoke-Tool -Proc $proc -Name 'highlight_element' -Arguments @{ element = $doc.elementRef; style = 'spotlight'; label = 'highlight_element: spotlight' }) | ConvertFrom-Json
+    Write-Host "   highlight_element -> id $($he.id) rect $($he.rect | ConvertTo-Json -Compress)"
+    Start-Sleep -Milliseconds 600
+    $shotB = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
+    $pathB = Join-Path (Split-Path $ShotPath) 'annotate-spotlight.png'
+    [System.IO.File]::WriteAllBytes($pathB, [Convert]::FromBase64String(($shotB.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
+    Write-Host "   screenshot saved: $pathB" -ForegroundColor Green
+    Invoke-Tool -Proc $proc -Name 'clear_annotations' -Arguments @{ id = $he.id } | Out-Null
+
+    Write-Host "11. point_at x/y on a secondary monitor..." -ForegroundColor Cyan
+    $secondary = @($screens) | Where-Object { $_.virtualCoordinates.x -ne 0 -or $_.virtualCoordinates.y -ne 0 } | Select-Object -First 1
+    if ($secondary) {
+        $vc = $secondary.virtualCoordinates
+        $px = [int]($vc.x + $vc.width / 2); $py = [int]($vc.y + $vc.height / 2)
+        $pp = Get-TextContent (Invoke-Tool -Proc $proc -Name 'point_at' -Arguments @{ x = $px; y = $py; label = "point_at: ($px, $py) on $($secondary.monitorId)"; duration_ms = 0 }) | ConvertFrom-Json
+        Write-Host "   point_at -> id $($pp.id) monitor $($pp.monitorId) arrow $($pp.arrow | ConvertTo-Json -Compress)"
+        if ($pp.monitorId -ne $secondary.monitorId) { throw "point_at drew on $($pp.monitorId), expected $($secondary.monitorId)." }
+        Start-Sleep -Milliseconds 700
+        $shotC = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = $px - 300; y = $py - 300; width = 600; height = 600 }
+        $pathC = Join-Path (Split-Path $ShotPath) 'annotate-secondary.png'
+        [System.IO.File]::WriteAllBytes($pathC, [Convert]::FromBase64String(($shotC.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
+        Write-Host "   screenshot saved: $pathC (target at the image centre, 300,300)" -ForegroundColor Green
+    } else {
+        Write-Host "   SKIP: single monitor" -ForegroundColor DarkGray
+    }
+
+    Write-Host "12. clear_annotations + unresolvable target draws nothing..." -ForegroundColor Cyan
+    Invoke-Tool -Proc $proc -Name 'clear_annotations' -Arguments @{} | Out-Null
+    $bad = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{ name = 'point_at'; arguments = @{ text = 'zzqx-not-on-screen-zzqx'; window = $hwnd } }
+    if (-not $bad.result.isError) { throw "point_at on missing text should be an error." }
+    Write-Host "   $((Get-TextContent $bad.result))"
+    $left = Get-TextContent (Invoke-Tool -Proc $proc -Name 'clear_annotations' -Arguments @{}) | ConvertFrom-Json
+    if (@($left.cleared).Count -ne 0 -or $left.remaining -ne 0) { throw "a failed point_at must not leave an annotation behind." }
+    Write-Host "   nothing drawn, nothing left over." -ForegroundColor Green
+
     Write-Host ""
     Write-Host "EXPECTED: $Text" -ForegroundColor Yellow
-    Write-Host "DONE - inspect the screenshot to verify the typed text." -ForegroundColor Green
+    Write-Host "DONE - inspect the screenshots to verify the typed text and the annotations." -ForegroundColor Green
 }
 finally {
     if (-not $proc.HasExited) {

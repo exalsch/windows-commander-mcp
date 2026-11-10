@@ -113,6 +113,19 @@ public sealed class UiAutomationService : IUiAutomationService
         return new UiElementDetails(info, actions, SafeName(parent), children);
     }
 
+    public UiElementInfo GetUiElement(string elementRef)
+    {
+        var element = GetElement(elementRef);
+        try
+        {
+            return ToInfo(element);
+        }
+        catch (ElementNotAvailableException)
+        {
+            throw new ArgumentException($"UI element is no longer available (its window closed or the UI changed): {elementRef}");
+        }
+    }
+
     public FocusedUiElementInfo GetFocusedUiElement()
     {
         var element = AutomationElement.FocusedElement

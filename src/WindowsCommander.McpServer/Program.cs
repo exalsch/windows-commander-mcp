@@ -12,9 +12,18 @@ using WindowsCommander.McpServer;
 // harness/CI runs that cannot answer a dialog.
 var requireConfirmation = !IsUnattended();
 
+// Per-monitor DPI awareness before any window or screen API is touched, so
+// every coordinate the server reports or accepts is a physical pixel on every
+// monitor, whatever its scaling.
+DpiAwareness.EnablePerMonitorV2();
+
+var windowService = new WindowService();
+var visionService = new VisionService();
+var uiAutomationService = new UiAutomationService();
+
 var dispatcher = new ToolDispatcher(
     new ProcessService(),
-    new WindowService(),
+    windowService,
     new ScreenService(),
     new SystemInfoService(),
     new ExecutionService(),
@@ -26,9 +35,10 @@ var dispatcher = new ToolDispatcher(
     new RegistryService(),
     new ApplicationService(),
     new InputService(),
-    new VisionService(),
-    new UiAutomationService(),
+    visionService,
+    uiAutomationService,
     new ControlIndicatorService(),
+    new AnnotationOverlayService(uiAutomationService, visionService, windowService),
     new InMemoryAuditLog(),
     new RiskPolicyService(),
     requireConfirmation);

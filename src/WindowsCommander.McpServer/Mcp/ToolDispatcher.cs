@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WindowsCommander.Core.Annotations;
 using WindowsCommander.Core.Models;
 using WindowsCommander.Core.Safety;
 using WindowsCommander.Core.Services;
@@ -23,6 +24,7 @@ public sealed class ToolDispatcher
     private readonly IVisionService visionService;
     private readonly IUiAutomationService uiAutomationService;
     private readonly IControlIndicatorService controlIndicatorService;
+    private readonly IAnnotationService annotationService;
     private readonly IAuditLog auditLog;
     private readonly IRiskPolicyService riskPolicy;
     // When true, high-risk tools are gated behind a local confirmation dialog.
@@ -47,6 +49,14 @@ public sealed class ToolDispatcher
         "launch_app", "open_path", "show_in_explorer"
     };
 
+    // True when a call to the tool plays the computer-use chime and pulses the
+    // activity glow. Annotation and read-only presence tools never do: an
+    // arrow on the screen is not the agent taking control.
+    public static bool TriggersComputerUseCue(string toolName)
+    {
+        return ComputerUseTools.Contains(toolName);
+    }
+
     public ToolDispatcher(
         IProcessService processService,
         IWindowService windowService,
@@ -64,6 +74,7 @@ public sealed class ToolDispatcher
         IVisionService visionService,
         IUiAutomationService uiAutomationService,
         IControlIndicatorService controlIndicatorService,
+        IAnnotationService annotationService,
         IAuditLog auditLog,
         IRiskPolicyService riskPolicy,
         bool requireConfirmation)
@@ -84,6 +95,7 @@ public sealed class ToolDispatcher
         this.visionService = visionService;
         this.uiAutomationService = uiAutomationService;
         this.controlIndicatorService = controlIndicatorService;
+        this.annotationService = annotationService;
         this.auditLog = auditLog;
         this.riskPolicy = riskPolicy;
         this.requireConfirmation = requireConfirmation;
@@ -323,6 +335,34 @@ public sealed class ToolDispatcher
                     Bool("allow_text_input", "Show a text field and return what the user typed (default false)."),
                     Str("default_text", "Initial content of the text field."),
                     Int("timeout_ms", "How long to wait for an answer in milliseconds, clamped to 1000..600000 (default 120000).")),
+                Tool("point_at", "Draws an arrow (with an optional label) on the user's screen pointing at a target, to show the user where something is. Pass exactly ONE target: x+y (virtual-screen pixels), element (an element_ref), or text (found on screen with OCR; optionally scoped by window or window_title). The arrow comes from the side with room, never covers the target, and fades out after duration_ms. Click-through: it never takes focus or blocks input. Returns the annotation id and the resolved target rect. If the target cannot be resolved, returns an error and draws nothing.",
+                    Int("x", "Target X in virtual-screen pixels (with y)."),
+                    Int("y", "Target Y in virtual-screen pixels (with x)."),
+                    Str("element", "Element reference (element_ref) from find_ui_element, read_ui_tree, get_focused_ui_element or get_pointer_context."),
+                    Str("text", "Text to find on screen with OCR; the best word-level match is the target (exact before partial before fuzzy, then top-to-bottom)."),
+                    Int("window", "With text: only search this window (HWND)."),
+                    Str("window_title", "With text: only search the topmost visible window whose title contains this."),
+                    Str("label", "Optional label shown at the arrow's tail, e.g. 'Click here to save'."),
+                    Str("color", "Optional color: a name ('Red') or '#RRGGBB' / '#AARRGGBB' (default #FF1E90FF)."),
+                    Int("duration_ms", "How long the arrow stays, in milliseconds (default 8000, max 3600000). 0 keeps it until clear_annotations.")),
+                Tool("mark_area", "Frames an area of the user's screen to draw attention to it: a rounded box (default), a spotlight (dims every screen except the area), or an underline, with an optional label. Pass exactly ONE target: rect, element (an element_ref), or text (found with OCR; optionally scoped by window or window_title). Click-through and never focused. Returns the annotation id and the resolved target rect. If the target cannot be resolved, returns an error and draws nothing.",
+                    RectParam("rect", "Area in virtual-screen pixels."),
+                    Str("element", "Element reference (element_ref) to frame."),
+                    Str("text", "Text to find on screen with OCR and frame."),
+                    Int("window", "With text: only search this window (HWND)."),
+                    Str("window_title", "With text: only search the topmost visible window whose title contains this."),
+                    Str("style", "How to mark the area.", false, "box", "spotlight", "underline"),
+                    Str("label", "Optional label shown next to the area."),
+                    Str("color", "Optional color: a name ('Red') or '#RRGGBB' / '#AARRGGBB' (default #FF1E90FF)."),
+                    Int("duration_ms", "How long the mark stays, in milliseconds (default 8000, max 3600000). 0 keeps it until clear_annotations.")),
+                Tool("highlight_element", "Frames a UI Automation element on screen (mark_area on an element). Returns the annotation id and the element's resolved rect; errors and draws nothing if the element is gone or off-screen.",
+                    Str("element", "Element reference (element_ref) from find_ui_element, read_ui_tree, get_focused_ui_element or get_pointer_context.", required: true),
+                    Str("style", "How to mark the element.", false, "box", "spotlight", "underline"),
+                    Str("label", "Optional label shown next to the element."),
+                    Str("color", "Optional color: a name ('Red') or '#RRGGBB' / '#AARRGGBB' (default #FF1E90FF)."),
+                    Int("duration_ms", "How long the highlight stays, in milliseconds (default 8000, max 3600000). 0 keeps it until clear_annotations.")),
+                Tool("clear_annotations", "Removes annotations drawn by point_at / mark_area / highlight_element: one by id, or all when id is omitted. Returns the cleared ids and how many remain. An id that already expired clears nothing and is not an error.",
+                    Str("id", "Annotation id to remove (e.g. 'ann-3'); omit to remove all.")),
                 Tool("get_operation_history", "Returns a bounded audit log of recent tool executions.",
                     Int("limit", "Maximum number of audit entries to return (default 50)."),
                     Bool("include_sensitive_arguments", "Include raw tool arguments in the output when true."))
@@ -595,6 +635,10 @@ public sealed class ToolDispatcher
             "get_control_indicator_status" => DispatchControlIndicatorTool(name, arguments, cancellationToken),
             "request_user_confirmation" => DispatchControlIndicatorTool(name, arguments, cancellationToken),
             "ask_user" => DispatchControlIndicatorTool(name, arguments, cancellationToken),
+            "point_at" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
+            "mark_area" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
+            "highlight_element" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
+            "clear_annotations" => await DispatchAnnotationToolAsync(name, arguments, cancellationToken),
             "get_operation_history" => DispatchAuditTool(name, arguments, cancellationToken),
             _ => throw new ArgumentException($"Unknown tool: {name}")
         };
@@ -868,6 +912,54 @@ public sealed class ToolDispatcher
                 GetInt(arguments, "timeout_ms")),
             _ => throw new ArgumentException($"Unknown controlindicator tool: {name}")
         };
+    }
+
+    private async Task<object> DispatchAnnotationToolAsync(string name, JsonElement? arguments, CancellationToken cancellationToken)
+    {
+        switch (name)
+        {
+            case "point_at":
+                return await annotationService.PointAtAsync(
+                    ReadAnnotationTarget(arguments, AnnotationTargetKind.Point, AnnotationTargetKind.Element, AnnotationTargetKind.Text),
+                    GetString(arguments, "label"),
+                    GetString(arguments, "color"),
+                    GetInt(arguments, "duration_ms"),
+                    cancellationToken);
+            case "mark_area":
+                return await annotationService.MarkAreaAsync(
+                    ReadAnnotationTarget(arguments, AnnotationTargetKind.Rect, AnnotationTargetKind.Element, AnnotationTargetKind.Text),
+                    GetString(arguments, "style"),
+                    GetString(arguments, "label"),
+                    GetString(arguments, "color"),
+                    GetInt(arguments, "duration_ms"),
+                    cancellationToken);
+            case "highlight_element":
+                var highlighted = await annotationService.MarkAreaAsync(
+                    AnnotationTarget.Create(null, null, null, GetRequiredString(arguments, "element"), null, null, null, AnnotationTargetKind.Element),
+                    GetString(arguments, "style"),
+                    GetString(arguments, "label"),
+                    GetString(arguments, "color"),
+                    GetInt(arguments, "duration_ms"),
+                    cancellationToken);
+                return highlighted with { Kind = "highlight_element" };
+            case "clear_annotations":
+                return annotationService.ClearAnnotations(GetString(arguments, "id"));
+            default:
+                throw new ArgumentException($"Unknown annotation tool: {name}");
+        }
+    }
+
+    private static AnnotationTarget ReadAnnotationTarget(JsonElement? arguments, params AnnotationTargetKind[] allowed)
+    {
+        return AnnotationTarget.Create(
+            GetInt(arguments, "x"),
+            GetInt(arguments, "y"),
+            GetRect(arguments, "rect"),
+            GetString(arguments, "element"),
+            GetString(arguments, "text"),
+            GetLong(arguments, "window"),
+            GetString(arguments, "window_title"),
+            allowed);
     }
 
     private object DispatchAuditTool(string name, JsonElement? arguments, CancellationToken cancellationToken)

@@ -39,8 +39,15 @@ This document tracks implementation status against `specs/initial_definition.md`
 - `set_ui_value`
 - `get_ui_element_details`
 - `get_focused_ui_element`
-- `ocr_screen` via local UI/window visible text extraction
+- `ocr_screen` via on-device OCR (`Windows.Media.Ocr`) over the captured pixels
 - `detect_visual_elements` via local window/UI metadata candidates
+
+### Screen Presence (pointing at the user's screen)
+
+- `point_at` - arrow with optional label at x/y, a UIA element, or OCR-located text
+- `mark_area` - box, spotlight or underline at a rect, a UIA element, or OCR-located text
+- `highlight_element` - `mark_area` on a UIA element
+- `clear_annotations` - remove one annotation by id, or all
 
 ### System State & Execution
 
@@ -107,7 +114,8 @@ This document tracks implementation status against `specs/initial_definition.md`
 
 ## Implementation Notes
 
-- Current MCP tool schemas are minimal object schemas. Rich per-tool JSON schemas should be added as the dispatcher matures.
+- Every tool has a full JSON input schema in `ToolDispatcher`.
 - Control indicators use a persistent topmost WPF border overlay window plus the configured audio cue.
-- `ocr_screen` is local-only and uses visible window/UI text metadata; integrating a native OCR engine remains a future enhancement.
+- `ocr_screen` is local-only: it runs the on-device `Windows.Media.Ocr` engine over the captured pixels (it reads what is drawn, not UIA metadata). No cloud OCR.
+- Annotations (`point_at`, `mark_area`, `highlight_element`) are click-through, topmost, non-activating WPF windows, one per monitor they touch, placed in physical pixels. Text targets are found with the same OCR engine at word level, over a screen scrape (what the user sees), one monitor at a time.
 - Current implementation targets Windows interactive desktop use and `.NET 10`.

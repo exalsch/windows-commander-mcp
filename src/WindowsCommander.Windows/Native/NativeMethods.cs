@@ -91,6 +91,39 @@ internal static partial class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    internal static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    internal static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
+
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is the pseudo-handle -4.
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool SetProcessDpiAwarenessContext(nint value);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDpiForWindow(nint hwnd);
+
+    // dwFlags: MONITOR_DEFAULTTONEAREST = 2.
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+    // dpiType: MDT_EFFECTIVE_DPI = 0.
+    [DllImport("shcore.dll")]
+    internal static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    internal const int GwlExStyle = -20;
+    internal const long WsExTransparent = 0x00000020;
+    internal const long WsExToolWindow = 0x00000080;
+    internal const long WsExTopmost = 0x00000008;
+    internal const long WsExLayered = 0x00080000;
+    internal const long WsExNoActivate = 0x08000000;
+    internal static readonly nint HwndTopmost = new(-1);
+    internal const uint SwpNoSize = 0x0001;
+    internal const uint SwpNoMove = 0x0002;
+    internal const uint SwpNoActivate = 0x0010;
+    internal const uint SwpNoOwnerZOrder = 0x0200;
+
     internal const uint InputKeyboard = 1;
     internal const uint KeyEventfKeyUp = 0x0002;
     internal const uint KeyEventfUnicode = 0x0004;

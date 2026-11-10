@@ -40,8 +40,25 @@ public sealed class RiskPolicyService : IRiskPolicyService
         "configure_control_indicators"
     };
 
+    // Tools that are deliberately low risk although they touch the screen:
+    // annotations only draw click-through, non-activating overlays (no input,
+    // no focus change), and the activity / pointer tools are read-only. Listed
+    // explicitly so a later default change cannot raise them by accident.
+    public static readonly IReadOnlySet<string> LowRiskScreenTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "point_at",
+        "mark_area",
+        "highlight_element",
+        "clear_annotations"
+    };
+
     public RiskLevel Classify(string toolName, IReadOnlyDictionary<string, object?> arguments)
     {
+        if (LowRiskScreenTools.Contains(toolName))
+        {
+            return RiskLevel.Low;
+        }
+
         if (HighRiskTools.Contains(toolName))
         {
             return RiskLevel.High;

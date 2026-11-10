@@ -111,7 +111,11 @@ $spawnedPids = [System.Collections.Generic.List[int]]::new()
 Write-Host "Launching target Notepad..." -ForegroundColor Cyan
 Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
-$targetProc = Start-Process "$env:SystemRoot\System32\notepad.exe" -PassThru
+# Open a harness-owned file: modern Notepad restores the user's previous tabs,
+# and the harness must only ever act on its own tab, never one of the user's.
+$harnessFile = Join-Path $env:TEMP 'wc-harness-mutate.txt'
+Set-Content -Path $harnessFile -Value '' -NoNewline
+$targetProc = Start-Process "$env:SystemRoot\System32\notepad.exe" -ArgumentList "`"$harnessFile`"" -PassThru
 $spawnedPids.Add($targetProc.Id)
 Start-Sleep -Milliseconds 2000
 
@@ -125,7 +129,7 @@ try {
     Write-Host "Server up, protocol $($init.result.protocolVersion)`n" -ForegroundColor Cyan
 
     $waitResp = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{
-        name = 'wait_for_window'; arguments = @{ class_name = 'Notepad'; timeout_ms = 15000 }
+        name = 'wait_for_window'; arguments = @{ class_name = 'Notepad'; title_contains = 'wc-harness-mutate'; timeout_ms = 15000 }
     }
     $w = (Get-Txt $waitResp) | ConvertFrom-Json
     $hwnd = $w.hwnd; $npPid = $w.owningPID

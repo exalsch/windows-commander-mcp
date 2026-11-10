@@ -85,6 +85,21 @@ pwsh tools/drive-mcp.ps1    # deep: the end-to-end typing scenario
   `capture_screen_region`. Screenshots land in `artifacts/`.
 
 Iterate with: **edit → publish → run harness → read the PNGs / matrix**.
+
+**Publish to a separate folder while MCP clients run.** Live Claude Code /
+AiDesktopCompanion sessions lock the default `publish/` folder - do not kill
+their servers. Publish elsewhere and pass `-ServerExe` (every harness takes it):
+
+```pwsh
+dotnet publish src/WindowsCommander.McpServer/WindowsCommander.McpServer.csproj -c Release -r win-x64 -o artifacts\publish-dev
+pwsh tools/smoke-mcp.ps1 -ServerExe artifacts\publish-dev\WindowsCommander.McpServer.exe
+```
+
+**Never type into a user's Notepad tab.** Modern Notepad restores the previous
+session's tabs, so a bare relaunch makes one of the *user's* files the active
+tab. The harnesses therefore open their own file (`%TEMP%\wc-harness-<name>.txt`)
+and resolve the window with `title_contains = 'wc-harness-<name>'`. Keep that
+pattern in any new scenario.
 Extend whichever harness covers the tool you are working on.
 
 **Notepad-launch gotcha**: the harnesses launch Microsoft Notepad by explicit
@@ -126,7 +141,18 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
   border 2 s after the last call and hides after a further 3 s idle (see
   *Activity-chip queue* in Status).
 - **WPF/WinForms threading**: clipboard and UI overlays need STA threads;
-  see `RunOnStaThread` and the overlay dispatcher thread.
+  see `RunOnStaThread`. Every WPF overlay (glow and annotations) lives on
+  the one shared `OverlayThread.Shared` dispatcher (`OverlayInfrastructure.cs`).
+- **DPI**: `Program.cs` calls `DpiAwareness.EnablePerMonitorV2()` before any
+  window or screen API, so GetCursorPos, UIA bounds, GetWindowRect, capture and
+  overlays all speak physical pixels on every monitor. Overlay windows are placed
+  with `OverlayWindows.PlacePhysical` (SetWindowPos, applied twice because WPF
+  resizes on WM_DPICHANGED), never with WPF `Left/Top` (DIPs). Annotation
+  canvases are scaled by 1/DPI so one canvas unit is one screen pixel.
+- **Click-through overlays**: `OverlayWindows.MakeClickThrough` adds
+  `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`.
+  WPF `IsHitTestVisible = false` alone does not stop a layered window from
+  taking clicks on its drawn pixels (a spotlight dims every pixel).
 
 ## Status — done this far
 
@@ -235,6 +261,28 @@ covered by `smoke-mcp.ps1`'s "agent-efficiency features" section:
   the window's minimized state, but does **not** pixel-verify un-occlusion —
   that gap is why the earlier raise regression went unnoticed; verify occlusion
   manually).
+
+## Screen presence: annotations
+
+- `point_at` (target: x/y, `element`, or `text`), `mark_area` (target: `rect`,
+  `element`, or `text`; `style` box / spotlight / underline),
+  `highlight_element` (`element`), `clear_annotations` (`id` or all).
+  `AnnotationTarget.Create` (Core) validates *exactly one* target.
+- `element` is the same `element_ref` every UIA tool uses (base64 runtime id,
+  cached in `UiAutomationService`); resolved via `IUiAutomationService.GetUiElement`.
+- `text` is located by `VisionService.LocateTextAsync`: word-level OCR over a
+  *screen scrape* (what the user sees, not PrintWindow), one monitor at a time
+  (one virtual-desktop image would be downscaled past legibility), then
+  `TextMatchSelector` picks exact > partial > fuzzy, top-to-bottom. Labels of
+  annotations already on screen are excluded so the agent does not point at
+  its own label.
+- Arrow direction and label placement are pure geometry in
+  `Core/Annotations/ArrowGeometry.cs` (unit-tested): the tail never covers the
+  target and stays inside the monitor's work area.
+- Annotations are LOW risk and are **not** in `ComputerUseTools`: no chime, no
+  glow, no chip (`ToolDispatcher.TriggersComputerUseCue`). Audit log still records them.
+- To photograph them, use a screen scrape (`capture_screen_region` / `screen-N`):
+  a window capture (PrintWindow) shows only the window's own pixels.
 
 ## Focus and user prompts
 

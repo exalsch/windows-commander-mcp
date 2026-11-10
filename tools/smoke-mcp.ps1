@@ -69,7 +69,10 @@ function Test-Tool {
         [string]$Name,
         [hashtable]$Arguments = @{},
         [scriptblock]$Check,
-        [string]$Label
+        [string]$Label,
+        # The call must FAIL with a tool error whose text matches this regex
+        # (negative checks: bad input is rejected and nothing happens).
+        [string]$ExpectError
     )
     $row = if ($Label) { "$Name ($Label)" } else { $Name }
     $status = 'PASS'; $detail = ''
@@ -77,6 +80,11 @@ function Test-Tool {
         $resp = Invoke-Rpc -Proc $Proc -Method 'tools/call' -Params @{ name = $Name; arguments = $Arguments }
         if ($resp.error) {
             $status = 'FAIL'; $detail = "rpc error: $($resp.error.message)"
+        }
+        elseif ($ExpectError) {
+            $txt = ($resp.result.content | Where-Object { $_.type -eq 'text' } | Select-Object -First 1).text
+            $detail = "$txt"
+            if (-not $resp.result.isError -or $txt -notmatch $ExpectError) { $status = 'FAIL'; $detail = "expected error /$ExpectError/, got: $txt" }
         }
         elseif ($resp.result.isError) {
             $status = 'FAIL'
@@ -114,7 +122,11 @@ Write-Host "Resetting Notepad for window-scoped tools..." -ForegroundColor Cyan
 # Git/MSYS shim or App Execution Alias, which yields no class 'Notepad' window.
 Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
-Start-Process "$env:SystemRoot\System32\notepad.exe"
+# Open a harness-owned file: modern Notepad restores the user's previous tabs,
+# and the harness must only ever act on its own tab, never one of the user's.
+$harnessFile = Join-Path $env:TEMP 'wc-harness-smoke.txt'
+Set-Content -Path $harnessFile -Value '' -NoNewline
+Start-Process "$env:SystemRoot\System32\notepad.exe" -ArgumentList "`"$harnessFile`""
 Start-Sleep -Milliseconds 2000
 
 $repoRoot = (Resolve-Path "$PSScriptRoot\..").Path
@@ -130,7 +142,7 @@ try {
     # Resolve a Notepad handle for window-scoped tools. class_name is matched
     # exactly by the server, so 'Notepad' never collides with 'Notepad++'.
     $waitResp = Invoke-Rpc -Proc $proc -Method 'tools/call' -Params @{
-        name = 'wait_for_window'; arguments = @{ class_name = 'Notepad'; timeout_ms = 15000 }
+        name = 'wait_for_window'; arguments = @{ class_name = 'Notepad'; title_contains = 'wc-harness-smoke'; timeout_ms = 15000 }
     }
     $hwnd = $null; $npPid = $null
     $waitTxt = ($waitResp.result.content | Where-Object { $_.type -eq 'text' } | Select-Object -First 1).text
@@ -247,6 +259,15 @@ try {
         { param($p) $p.region.width -gt 0 -and $p.region.height -gt 0 } | Out-Null
     Test-Tool $proc 'capture_screen' @{ target = 'screen-1' } -Label 'screen-1' `
         { param($p) $p.region.width -gt 0 -and $p.region.height -gt 0 } | Out-Null
+
+    Write-Host "--- screen presence: annotations (error paths draw nothing) -" -ForegroundColor Yellow
+    # Bad targets must be rejected with a clear error before anything is drawn.
+    Test-Tool $proc 'point_at' @{ element = 'not-a-real-element-ref' } -Label 'unknown element' -ExpectError 'Unknown UI element reference' | Out-Null
+    Test-Tool $proc 'point_at' @{ x = 10 } -Label 'half a point' -ExpectError 'x and y' | Out-Null
+    Test-Tool $proc 'mark_area' @{ style = 'box' } -Label 'no target' -ExpectError 'No target' | Out-Null
+    Test-Tool $proc 'mark_area' @{ rect = @{ x = 0; y = 0; width = 10; height = 10 }; text = 'x' } -Label 'two targets' -ExpectError 'More than one target' | Out-Null
+    Test-Tool $proc 'point_at' @{ x = -999999; y = -999999 } -Label 'off-screen point' -ExpectError 'not on any screen' | Out-Null
+    Test-Tool $proc 'clear_annotations' @{} -Label 'nothing drawn' { param($p) @($p.cleared).Count -eq 0 -and $p.remaining -eq 0 } | Out-Null
 
     # --- summary ----------------------------------------------------------
     $pass = ($script:results | Where-Object Status -eq 'PASS').Count

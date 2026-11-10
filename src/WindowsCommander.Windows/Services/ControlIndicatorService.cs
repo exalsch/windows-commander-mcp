@@ -54,8 +54,6 @@ public sealed class ControlIndicatorService : IControlIndicatorService
 
     private ControlIndicatorConfig config = new(VisualEnabled: true, AudioEnabled: true, BorderColor: "Red", BorderThickness: 4, AudioFrequencyHz: 880, AudioDurationMs: 150);
     private ControlIndicatorStatus status;
-    private Thread? overlayThread;
-    private Dispatcher? overlayDispatcher;
     private System.Threading.Timer? activeToIdleTimer;
     private System.Threading.Timer? idleToHiddenTimer;
     private System.Threading.Timer? chipExpiryTimer;
@@ -217,7 +215,7 @@ public sealed class ControlIndicatorService : IControlIndicatorService
                 queue = activityLabels.Select(entry => entry.Label).ToArray();
             }
 
-            overlayDispatcher?.Invoke(() =>
+            OverlayThread.Shared.InvokeIfStarted(() =>
             {
                 foreach (var window in overlayWindows)
                 {
@@ -331,8 +329,7 @@ public sealed class ControlIndicatorService : IControlIndicatorService
 
     private void ShowOverlay(IReadOnlyList<ActivityLabel> messages, IReadOnlyList<RectBounds> rectangles, ControlIndicatorConfig overlayConfig, ActivityPhase phase)
     {
-        EnsureOverlayThread();
-        overlayDispatcher?.Invoke(() =>
+        OverlayThread.Shared.Invoke(() =>
         {
             while (overlayWindows.Count < rectangles.Count)
             {
@@ -356,7 +353,7 @@ public sealed class ControlIndicatorService : IControlIndicatorService
     // disturbing it (the session is still connected, just not mid-action).
     private void SetOverlayPhase(ActivityPhase phase)
     {
-        overlayDispatcher?.Invoke(() =>
+        OverlayThread.Shared.InvokeIfStarted(() =>
         {
             foreach (var window in overlayWindows)
             {
@@ -370,36 +367,13 @@ public sealed class ControlIndicatorService : IControlIndicatorService
 
     private void HideOverlay()
     {
-        overlayDispatcher?.Invoke(() =>
+        OverlayThread.Shared.InvokeIfStarted(() =>
         {
             foreach (var window in overlayWindows)
             {
                 window.Hide();
             }
         });
-    }
-
-    private void EnsureOverlayThread()
-    {
-        lock (syncRoot)
-        {
-            if (overlayDispatcher is not null && overlayThread?.IsAlive == true)
-            {
-                return;
-            }
-
-            var ready = new ManualResetEventSlim();
-            overlayThread = new Thread(() =>
-            {
-                overlayDispatcher = Dispatcher.CurrentDispatcher;
-                ready.Set();
-                Dispatcher.Run();
-            });
-            overlayThread.SetApartmentState(ApartmentState.STA);
-            overlayThread.IsBackground = true;
-            overlayThread.Start();
-            ready.Wait(TimeSpan.FromSeconds(5));
-        }
     }
 
     private sealed class ControlIndicatorOverlayWindow : Window
@@ -481,16 +455,19 @@ public sealed class ControlIndicatorService : IControlIndicatorService
             };
 
             Content = border;
+
+            // Click-through and never activatable: a click on the glow lands
+            // in the window underneath.
+            OverlayWindows.MakeClickThrough(this);
         }
 
         // Shows/refreshes the overlay. An Active phase fires a one-shot flash
         // pulse for the action; an Idle phase fades down to the faint border.
         public void ShowOverlay(IReadOnlyList<ActivityLabel> messages, RectBounds bounds, ControlIndicatorConfig config, ActivityPhase phase)
         {
-            Left = bounds.X;
-            Top = bounds.Y;
-            Width = Math.Max(1, bounds.Width);
-            Height = Math.Max(1, bounds.Height);
+            // Physical pixels, not WPF units: correct on monitors with any
+            // scaling (Left/Top in DIPs only equal pixels at 100%).
+            OverlayWindows.PlacePhysical(this, bounds);
 
             var brush = ParseBrush(config.BorderColor);
             border.BorderBrush = brush;
@@ -505,6 +482,9 @@ public sealed class ControlIndicatorService : IControlIndicatorService
                 chipModels.Clear();
                 chipElements.Clear();
                 Show();
+
+                // Show() can re-apply WPF's own position; pin ours again.
+                OverlayWindows.PlacePhysical(this, bounds);
             }
 
             if (phase == ActivityPhase.Active)
