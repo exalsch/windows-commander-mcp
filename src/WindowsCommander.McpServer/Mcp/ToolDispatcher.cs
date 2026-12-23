@@ -127,7 +127,8 @@ public sealed class ToolDispatcher
                     Int("pid", "Process id to inspect.", required: true)),
                 Tool("manage_process", "Terminates or closes a process.",
                     Int("pid", "Process id to act on.", required: true),
-                    Str("action", "How to stop the process.", true, "terminate", "kill", "kill_tree", "close_main_window")),
+                    Str("action", "How to stop the process.", true, "terminate", "kill", "kill_tree", "close_main_window"),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("list_windows", "Returns a hierarchical list of active, visible windows."),
                 Tool("find_window", "Locates windows by title, class name, executable name, process ID, or visibility state.",
                     Str("title_contains", "Case-insensitive substring to match against window titles."),
@@ -246,13 +247,15 @@ public sealed class ToolDispatcher
                     Str("command", "PowerShell script or command text to run.", required: true),
                     Str("working_directory", "Working directory for the invocation."),
                     Int("timeout_ms", "Maximum execution time in milliseconds."),
-                    MapParam("environment", "Extra environment variables as a string-to-string map.")),
+                    MapParam("environment", "Extra environment variables as a string-to-string map."),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("execute_process", "Starts a native executable with explicit arguments and controlled output capture.",
                     Str("executable_path", "Full path to the executable to start.", required: true),
                     StrArray("arguments", "Command-line arguments passed individually."),
                     Str("working_directory", "Working directory for the process."),
                     Int("timeout_ms", "Maximum execution time in milliseconds."),
-                    Bool("wait_for_exit", "Wait for the process to exit and capture output when true.")),
+                    Bool("wait_for_exit", "Wait for the process to exit and capture output when true."),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("clipboard_access", "Interacts with the system clipboard.",
                     Str("action", "Clipboard operation to perform.", true, "read", "write", "clear"),
                     Str("content", "Text to place on the clipboard for the 'write' action."),
@@ -263,7 +266,8 @@ public sealed class ToolDispatcher
                 Tool("set_environment_variable", "Sets or removes environment variables from process, user, or machine scope.",
                     Str("name", "Environment variable name.", required: true),
                     Str("value", "New value; omit or null to delete the variable."),
-                    Str("scope", "Scope to write to.", true, "process", "user", "machine")),
+                    Str("scope", "Scope to write to.", true, "process", "user", "machine"),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("list_directory", "Lists files and directories with Windows metadata.",
                     Str("path", "Directory path to list.", required: true),
                     Bool("recursive", "Recurse into subdirectories when true."),
@@ -279,13 +283,15 @@ public sealed class ToolDispatcher
                     Str("content", "Content to write to the file.", required: true),
                     Str("encoding", "Text encoding name, e.g. utf-8."),
                     Bool("overwrite", "Overwrite an existing file when true."),
-                    Bool("create_directories", "Create missing parent directories when true.")),
+                    Bool("create_directories", "Create missing parent directories when true."),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("copy_move_delete_path", "Copies, moves, deletes, or sends files and directories to the recycle bin.",
                     Str("action", "File system operation to perform.", true, "copy", "move", "delete", "recycle"),
                     Str("source_path", "Source file or directory path.", required: true),
                     Str("destination_path", "Destination path for copy and move actions."),
                     Bool("recursive", "Apply the action recursively to directories when true."),
-                    Bool("overwrite", "Overwrite an existing destination when true.")),
+                    Bool("overwrite", "Overwrite an existing destination when true."),
+                    Str("reason", "Why you need this action, in one sentence. Shown to the user in the confirmation dialog next to the exact action.")),
                 Tool("get_file_properties", "Retrieves file metadata, version info, hashes, and security descriptor summary.",
                     Str("path", "File path to inspect.", required: true),
                     Str("hash_algorithm", "Optional content hash to compute.", false, "SHA256", "SHA1", "MD5")),
@@ -340,7 +346,8 @@ public sealed class ToolDispatcher
                     Str("title", "Confirmation dialog title.", required: true),
                     Str("message", "Confirmation prompt shown to the user.", required: true),
                     Str("risk_level", "Risk level of the pending operation.", true, "low", "medium", "high"),
-                    Int("timeout_ms", "How long to wait for a response in milliseconds.")),
+                    Int("timeout_ms", "How long to wait for a response in milliseconds."),
+                    Str("details", "Optional exact action to show in a read-only, scrollable box below the message (e.g. the command that will run).")),
                 Tool("ask_user", "Asks the local user a question in a topmost dialog and waits for the answer. Use it for decisions only the user can make. Offer choices as options (one button each), and/or set allow_text_input for a free-text answer. Returns decision ('answered', 'cancelled' or 'timeout'), the clicked choice, and the typed text. The dialog closes itself on timeout.",
                     Str("title", "Dialog title.", required: true),
                     Str("message", "The question shown to the user.", required: true),
@@ -414,12 +421,14 @@ public sealed class ToolDispatcher
         if (ConfirmationGate.IsRequired(requireConfirmation, context, name, riskPolicy.RequiresConfirmation(name, args)))
         {
             // Several clients can share one instance: name the one asking.
-            var who = context is null ? "the MCP client" : $"'{context.ClientLabel}'";
+            // The dialog shows the agent's reason and the exact action, so the
+            // user approves a command, not just a tool name.
             var confirmation = controlIndicatorService.RequestUserConfirmation(
-                "windows-commander — confirm high-risk action",
-                $"Allow {who} to run the '{name}' tool on this machine?",
+                ConfirmationPrompt.Title,
+                ConfirmationPrompt.BuildMessage(name, context?.ClientLabel, arguments),
                 risk.ToString(),
-                null);
+                null,
+                ConfirmationPrompt.BuildDetails(name, arguments));
 
             if (confirmation.Decision != "approved")
             {
@@ -954,7 +963,8 @@ public sealed class ToolDispatcher
                 GetRequiredString(arguments, "title"),
                 GetRequiredString(arguments, "message"),
                 GetRequiredString(arguments, "risk_level"),
-                GetInt(arguments, "timeout_ms")),
+                GetInt(arguments, "timeout_ms"),
+                GetString(arguments, "details")),
             "ask_user" => controlIndicatorService.AskUser(
                 GetRequiredString(arguments, "title"),
                 GetRequiredString(arguments, "message"),

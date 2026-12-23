@@ -10,7 +10,7 @@ internal sealed class UserPromptForm : Forms.Form
 {
     private readonly Forms.TextBox? textBox;
 
-    public UserPromptForm(string title, string message, IReadOnlyList<string> options, bool allowTextInput, string? defaultText, int timeoutMs)
+    public UserPromptForm(string title, string message, IReadOnlyList<string> options, bool allowTextInput, string? defaultText, int timeoutMs, string? details = null)
     {
         Text = title;
         AutoScaleMode = Forms.AutoScaleMode.Dpi;
@@ -37,9 +37,32 @@ internal sealed class UserPromptForm : Forms.Form
         {
             Text = message,
             AutoSize = true,
-            MaximumSize = new Drawing.Size(520, 0),
+            MaximumSize = new Drawing.Size(560, 0),
             Margin = new Forms.Padding(0, 0, 0, 12)
         });
+
+        // The exact action of a confirmation (command, paths): read-only,
+        // monospace, scrollable, and out of the tab order so Enter / Esc
+        // still reach the buttons.
+        if (!string.IsNullOrWhiteSpace(details))
+        {
+            var lineCount = details.Split('\n').Length;
+            var detailsBox = new Forms.TextBox
+            {
+                Text = details,
+                ReadOnly = true,
+                Multiline = true,
+                WordWrap = true,
+                ScrollBars = lineCount > 12 || details.Length > 900 ? Forms.ScrollBars.Vertical : Forms.ScrollBars.None,
+                Font = new Drawing.Font("Consolas", 9.5f),
+                BackColor = Drawing.SystemColors.Window,
+                TabStop = false,
+                Width = 560,
+                Margin = new Forms.Padding(0, 0, 0, 12)
+            };
+            detailsBox.Height = Math.Clamp((Math.Min(lineCount, 12) + 1) * detailsBox.Font.Height + 8, 48, 260);
+            layout.Controls.Add(detailsBox);
+        }
 
         if (allowTextInput)
         {

@@ -205,6 +205,8 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
   tools (process kills, file writes/deletes, env changes, script execution)
   require a local confirmation dialog before they run; the audit log records
   the risk level and any blocked attempt. See *Safety / unattended mode* below.
+  The dialog shows the agent's optional `reason` argument and the exact action
+  (command, paths, pid) built by `Mcp/ConfirmationPrompt.cs` (unit-tested).
 - **Indicator phases**: the activity glow shows a bright pulse during an
   action, settles to a faint persistent border for 3 s (session still
   connected), then hides. High-risk actions glow orange with a "⚠" label.

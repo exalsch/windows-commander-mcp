@@ -303,7 +303,11 @@ public interface IControlIndicatorService
     /// </summary>
     void SignalActivity(string message, bool elevated, RectBounds? bounds = null);
 
-    ConfirmationResult RequestUserConfirmation(string title, string message, string riskLevel, int? timeoutMs);
+    /// <summary>
+    /// Shows the Allow / Deny dialog. <paramref name="details"/> is the exact
+    /// action (a command, a path) shown in a read-only box below the message.
+    /// </summary>
+    ConfirmationResult RequestUserConfirmation(string title, string message, string riskLevel, int? timeoutMs, string? details = null);
 
     /// <summary>
     /// Asks the local user a question in a topmost dialog and blocks until

@@ -52,7 +52,11 @@ shell launch, and window mutation actions.
 
 High-risk tools block on a local confirmation dialog (Enter or Space allows,
 Esc or the close box denies, a timeout denies) before they run. The dialog
-names the client that asks. Set `WINDOWS_COMMANDER_UNATTENDED=1` to bypass
+names the client that asks, the reason the agent gave (the optional `reason`
+argument every gated tool takes) and the exact action in a read-only box:
+the PowerShell command, the executable and its arguments, the paths, the
+process name and pid, or the variable and value (`ConfirmationPrompt`, long
+text cut at 4.000 characters). Set `WINDOWS_COMMANDER_UNATTENDED=1` to bypass
 it for automated hosts.
 
 The bypass is a property of **one client session**, never of the process

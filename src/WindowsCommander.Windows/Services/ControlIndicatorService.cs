@@ -234,7 +234,7 @@ public sealed class ControlIndicatorService : IControlIndicatorService
         }
     }
 
-    public ConfirmationResult RequestUserConfirmation(string title, string message, string riskLevel, int? timeoutMs)
+    public ConfirmationResult RequestUserConfirmation(string title, string message, string riskLevel, int? timeoutMs, string? details = null)
     {
         // Same self-closing form as ask_user: it takes real foreground focus,
         // Enter / Space approve, Esc denies, and it closes itself on timeout
@@ -243,7 +243,7 @@ public sealed class ControlIndicatorService : IControlIndicatorService
         string decision = "timeout";
         var thread = new Thread(() =>
         {
-            using var form = new UserPromptForm(title, message, new[] { ApproveOption, DenyOption }, false, null, timeout);
+            using var form = new UserPromptForm(title, message, new[] { ApproveOption, DenyOption }, false, null, timeout, details);
             form.ShowDialog();
             decision = form.Decision switch
             {
