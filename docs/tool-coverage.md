@@ -31,7 +31,7 @@ This document tracks implementation status against `specs/initial_definition.md`
 
 ### Vision & Context Extraction
 
-- `capture_screen`
+- `capture_screen` of the monitor under the mouse cursor (`cursor_screen`), one monitor, all monitors, or a window
 - `capture_screen_region`
 - `read_ui_tree`
 - `find_ui_element`

@@ -265,6 +265,8 @@ try {
     # bounds, not the full multi-monitor virtual screen.
     Test-Tool $proc 'capture_screen' @{ target = 'primary_screen' } -Label 'primary_screen' `
         { param($p) $p.region.width -gt 0 -and $p.region.height -gt 0 } | Out-Null
+    Test-Tool $proc 'capture_screen' @{ target = 'cursor_screen' } -Label 'cursor_screen' `
+        { param($p) $p.region.width -gt 0 -and $p.region.height -gt 0 } | Out-Null
     Test-Tool $proc 'capture_screen' @{ target = 'screen-1' } -Label 'screen-1' `
         { param($p) $p.region.width -gt 0 -and $p.region.height -gt 0 } | Out-Null
 

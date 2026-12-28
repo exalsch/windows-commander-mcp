@@ -45,6 +45,25 @@ public class AutomationServiceTests
     }
 
     [Fact]
+    public void VisionService_ResolveCaptureGlowBounds_CursorScreenFramesOneWholeMonitor()
+    {
+        var service = new VisionService();
+
+        var bounds = service.ResolveCaptureGlowBounds("cursor_screen", null);
+
+        // The cursor may move while the test runs, so assert "exactly one
+        // attached monitor" rather than which one.
+        Assert.Contains(System.Windows.Forms.Screen.AllScreens, screen =>
+            bounds == new RectBounds(screen.Bounds.X, screen.Bounds.Y, screen.Bounds.Width, screen.Bounds.Height));
+    }
+
+    [Fact]
+    public void VisionService_TryResolveCaptureWindowHandle_ReturnsNullForCursorScreen()
+    {
+        Assert.Null(new VisionService().TryResolveCaptureWindowHandle("cursor_screen", null));
+    }
+
+    [Fact]
     public void VisionService_TryResolveCaptureWindowHandle_ReturnsHandleForWindowTargets()
     {
         var service = new VisionService();

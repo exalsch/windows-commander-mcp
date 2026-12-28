@@ -319,8 +319,9 @@ covered by `smoke-mcp.ps1`'s "agent-efficiency features" section:
   `notepad++`) — pass `process_name_exact: true` for a whole-string match.
 - `capture_screen` `target`: a multi-monitor `full_screen` capture downscales
   to an unreadable blur. Use `primary_screen` or `screen-N` (1-based, matches
-  the `monitorId` scheme) to capture one monitor; `active_window` resolves the
-  real foreground window.
+  the `monitorId` scheme) to capture one monitor, or `cursor_screen` for the
+  monitor under the mouse cursor (one call, no `get_pointer_context` first);
+  `active_window` resolves the real foreground window.
 - `capture_screen` / `ocr_screen` **window-target capture uses `PrintWindow`**:
   when the target names a *specific window* (a numeric `target` or an explicit
   `hwnd`), `VisionService.TryCaptureWindowBitmap` asks the window to paint its

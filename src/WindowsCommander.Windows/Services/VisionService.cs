@@ -336,7 +336,7 @@ public sealed class VisionService : IVisionService
             return parsed;
         }
 
-        // full_screen / primary_screen / screen-N name no single window, and
+        // full_screen / primary_screen / cursor_screen / screen-N name no single window, and
         // active_window is already the foreground — nothing to raise.
         return null;
     }
@@ -477,6 +477,18 @@ public sealed class VisionService : IVisionService
             var primary = Screen.PrimaryScreen ?? throw new ArgumentException("No primary screen is available.");
             var bounds = primary.Bounds;
             return new RectBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        }
+
+        // The monitor the user is working on, resolved in the same call, so a
+        // client does not need a get_pointer_context round trip first.
+        if (target.Equals("cursor_screen", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!NativeMethods.GetCursorPos(out var cursor))
+            {
+                throw new InvalidOperationException("The cursor position is not available (is the session locked or disconnected?).");
+            }
+
+            return OverlayWindows.ToBounds(OverlayWindows.ScreenAt(cursor.X, cursor.Y).Screen.Bounds);
         }
 
         if (target.StartsWith("screen-", StringComparison.OrdinalIgnoreCase)
