@@ -112,6 +112,33 @@ public sealed class ControlIndicatorService : IControlIndicatorService
         return status;
     }
 
+    /// <summary>
+    /// Builds and renders the first glow window off screen, then hides it. The
+    /// first WPF window of a process takes one to two seconds (assembly load,
+    /// JIT, render thread); without this the first capture waits for it.
+    /// </summary>
+    public void WarmUp()
+    {
+        if (!config.VisualEnabled)
+        {
+            return;
+        }
+
+        OverlayThread.Shared.Invoke(() =>
+        {
+            // A tool call that came first has already done this work.
+            if (overlayWindows.Count > 0)
+            {
+                return;
+            }
+
+            var window = new ControlIndicatorOverlayWindow();
+            overlayWindows.Add(window);
+            window.ShowOverlay([new ActivityLabel("⚡", false)], new RectBounds(-32000, -32000, 64, 64), config, ActivityPhase.Active);
+            window.Hide();
+        });
+    }
+
     public void SignalActivity(string message, bool elevated, RectBounds? bounds = null)
     {
         // The activity glow must never disrupt the tool call that triggered it.

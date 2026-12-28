@@ -8,7 +8,7 @@ public sealed record CursorPositionInfo(int X, int Y, string MonitorId, bool IsO
 
 public sealed record InputActionResult(string Action, bool Completed, int StepsCompleted);
 
-public sealed record ScreenCaptureResult(string PngBase64, RectBounds Region, string? MonitorId, DateTimeOffset CapturedAt);
+public sealed record ScreenCaptureResult(string ImageBase64, string MimeType, RectBounds Region, string? MonitorId, DateTimeOffset CapturedAt);
 
 public sealed record UiElementInfo(
     string ElementRef,

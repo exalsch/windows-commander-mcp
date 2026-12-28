@@ -189,18 +189,20 @@ public sealed class ToolDispatcher
                 Tool("input_sequence", "Executes a sequence of input actions.",
                     StepsParam("steps", "Ordered input steps to execute.", required: true),
                     Bool("abort_on_error", "Stop the sequence on the first failing step (default true).")),
-                Tool("capture_screen", "Captures pixels from the screen and returns a PNG image.",
+                Tool("capture_screen", "Captures pixels from the screen and returns an image.",
                     Str("target", "What to capture: 'cursor_screen' (the monitor under the mouse cursor), 'primary_screen', 'screen-N' (one monitor, 1-based), 'active_window', a numeric window handle, or 'full_screen' (all monitors in one image; text is unreadable on multi-monitor setups).", required: true),
                     Int("hwnd", "Explicit window handle to capture (overrides target)."),
                     Int("max_dimension", "Cap the longest image side in pixels; the capture is downscaled to fit (default 1400)."),
+                    Str("format", "Image format: 'jpeg' (default; fast and small, text stays readable) or 'png' (lossless, slower and larger; use it for exact pixels or colours)."),
                     Bool("bring_to_front", "When the target is a specific window (hwnd or a numeric target), its own pixels are captured directly (via PrintWindow), so an occluded, off-screen, or background window is captured correctly without stealing focus or bringing it in front of what the user is working in. bring_to_front (default true) only restores the target first if it is minimized so it can be rendered. No effect for screen or active_window targets. Pass false to leave a minimized/background window untouched.")),
-                Tool("capture_screen_region", "Captures a rectangular screen region as a PNG image.",
+                Tool("capture_screen_region", "Captures a rectangular screen region as an image.",
                     Int("x", "Region left position in virtual-screen pixels.", required: true),
                     Int("y", "Region top position in virtual-screen pixels.", required: true),
                     Int("width", "Region width in pixels.", required: true),
                     Int("height", "Region height in pixels.", required: true),
                     Str("monitor_id", "Optional monitor identifier the region belongs to."),
-                    Int("max_dimension", "Cap the longest image side in pixels (default 1400).")),
+                    Int("max_dimension", "Cap the longest image side in pixels (default 1400)."),
+                    Str("format", "Image format: 'jpeg' (default; fast and small, text stays readable) or 'png' (lossless, slower and larger; use it for exact pixels or colours).")),
                 Tool("read_ui_tree", "Reads the UI Automation tree for a window. Returns a result object with the flattened 'elements' list plus 'truncated' (true when elements deeper than max_depth were dropped), 'maxDepth', and 'elementCount'. Use control_types / interactable_only to shrink the payload to the elements you care about.",
                     Int("hwnd", "Native window handle (HWND) whose UI tree to read.", required: true),
                     Int("max_depth", "Maximum tree depth to descend, clamped to 1..20 (default 5). Increase if the result reports truncated=true."),
@@ -581,14 +583,14 @@ public sealed class ToolDispatcher
             {
                 content = new object[]
                 {
-                    new { type = "image", data = crop.PngBase64, mimeType = "image/png" },
+                    new { type = "image", data = crop.ImageBase64, mimeType = crop.MimeType },
                     new { type = "text", text = JsonSerializer.Serialize(pointer, JsonOptions.Default) }
                 }
             };
         }
 
         // Screenshots are returned as MCP image content so clients can view the
-        // PNG directly, instead of an unusable multi-megabyte base64 text blob.
+        // image directly, instead of an unusable multi-megabyte base64 text blob.
         if (result is ScreenCaptureResult capture)
         {
             return new
@@ -598,8 +600,8 @@ public sealed class ToolDispatcher
                     new
                     {
                         type = "image",
-                        data = capture.PngBase64,
-                        mimeType = "image/png"
+                        data = capture.ImageBase64,
+                        mimeType = capture.MimeType
                     },
                     new
                     {
@@ -788,14 +790,16 @@ public sealed class ToolDispatcher
             "capture_screen" => visionService.CaptureScreen(
                 GetRequiredString(arguments, "target"),
                 GetLong(arguments, "hwnd"),
-                GetInt(arguments, "max_dimension")),
+                GetInt(arguments, "max_dimension"),
+                GetString(arguments, "format")),
             "capture_screen_region" => visionService.CaptureScreenRegion(
                 GetRequiredInt(arguments, "x"),
                 GetRequiredInt(arguments, "y"),
                 GetRequiredInt(arguments, "width"),
                 GetRequiredInt(arguments, "height"),
                 GetString(arguments, "monitor_id"),
-                GetInt(arguments, "max_dimension")),
+                GetInt(arguments, "max_dimension"),
+                GetString(arguments, "format")),
             "ocr_screen" => await visionService.OcrScreenAsync(GetRequiredString(arguments, "target"), GetLong(arguments, "hwnd"), GetRect(arguments, "region")),
             "detect_visual_elements" => visionService.DetectVisualElements(
                 GetRequiredString(arguments, "target"),

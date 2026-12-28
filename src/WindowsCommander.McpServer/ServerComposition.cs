@@ -13,8 +13,13 @@ namespace WindowsCommander.McpServer;
 /// </summary>
 internal sealed class ServerComposition : IDisposable
 {
-    private ServerComposition(ToolDispatcher dispatcher, ActivityTracker activityTracker)
+    private readonly ControlIndicatorService controlIndicator;
+    private readonly VisionService vision;
+
+    private ServerComposition(ToolDispatcher dispatcher, ActivityTracker activityTracker, ControlIndicatorService controlIndicator, VisionService vision)
     {
+        this.controlIndicator = controlIndicator;
+        this.vision = vision;
         Dispatcher = dispatcher;
         ActivityTracker = activityTracker;
     }
@@ -33,6 +38,7 @@ internal sealed class ServerComposition : IDisposable
         var windowService = new WindowService();
         var visionService = new VisionService();
         var uiAutomationService = new UiAutomationService();
+        var controlIndicatorService = new ControlIndicatorService();
 
         // The activity timeline starts with the server: it hooks foreground,
         // focus and title events on its own thread. WINDOWS_COMMANDER_ACTIVITY=0
@@ -62,7 +68,7 @@ internal sealed class ServerComposition : IDisposable
             new InputService(),
             visionService,
             uiAutomationService,
-            new ControlIndicatorService(),
+            controlIndicatorService,
             new AnnotationOverlayService(uiAutomationService, visionService, windowService),
             activityTracker,
             new PointerContextService(uiAutomationService, visionService, activityOptions.BlockList),
@@ -71,7 +77,34 @@ internal sealed class ServerComposition : IDisposable
             requireConfirmation,
             runtime.Describe);
 
-        return new ServerComposition(dispatcher, activityTracker);
+        return new ServerComposition(dispatcher, activityTracker, controlIndicatorService, visionService);
+    }
+
+    /// <summary>
+    /// Pays the one-time cost of the first capture and OCR call in the
+    /// background. A failure only means the first call is slow again.
+    /// </summary>
+    public Task WarmUpAsync()
+    {
+        return Task.WhenAll(
+            Task.Run(() => TryWarmUpAsync("glow", () =>
+            {
+                controlIndicator.WarmUp();
+                return Task.CompletedTask;
+            })),
+            Task.Run(() => TryWarmUpAsync("capture and OCR", vision.WarmUpAsync)));
+    }
+
+    private static async Task TryWarmUpAsync(string part, Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"windows-commander: warm-up of {part} failed: {exception.Message}");
+        }
     }
 
     public void Dispose()

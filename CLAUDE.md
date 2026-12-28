@@ -197,6 +197,11 @@ match, so `process_name: "Notepad"` also matches `notepad++`.
 - MCP protocol correctness, UTF-8 streams, `IntPtr` converter.
 - Full JSON input schemas for all ~60 tools.
 - `capture_screen` returns an MCP `image` content type, downscaled.
+- Captures are JPEG (quality 95) by default; `format: "png"` is lossless. GDI+'s
+  PNG encoder was the largest part of a warm capture (60-130 ms, JPEG 3-5 ms).
+- `--http` warms up the glow window, encoder and OCR in the background at start
+  (`ServerComposition.WarmUpAsync`): the first WPF window alone costs over 1 s.
+  stdio processes do not warm up.
 - `focus_window` robust foreground activation (verified).
 - `type_text` via clipboard paste, all-formats clipboard preservation (verified).
 - Computer-use sound + per-monitor glowing border indicator; capture tools

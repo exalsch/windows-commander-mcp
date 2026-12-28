@@ -159,9 +159,17 @@ public sealed record InputSequenceStep(string Type, string? Action, string? Text
 
 public interface IVisionService
 {
-    ScreenCaptureResult CaptureScreen(string target, long? windowHandle, int? maxDimension);
+    /// <summary><paramref name="format"/>: <c>jpeg</c> (default) or <c>png</c> (lossless).</summary>
+    ScreenCaptureResult CaptureScreen(string target, long? windowHandle, int? maxDimension, string? format = null);
 
-    ScreenCaptureResult CaptureScreenRegion(int x, int y, int width, int height, string? monitorId, int? maxDimension);
+    /// <summary><paramref name="format"/>: <c>jpeg</c> (default) or <c>png</c> (lossless).</summary>
+    ScreenCaptureResult CaptureScreenRegion(int x, int y, int width, int height, string? monitorId, int? maxDimension, string? format = null);
+
+    /// <summary>
+    /// Loads and compiles the scale, encode and OCR code on a synthetic image,
+    /// so the first real call does not pay for it. Keeps no screen content.
+    /// </summary>
+    Task WarmUpAsync();
 
     Task<OcrResult> OcrScreenAsync(string target, long? windowHandle, RectBounds? region);
 

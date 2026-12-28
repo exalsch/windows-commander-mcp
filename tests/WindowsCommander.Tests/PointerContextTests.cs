@@ -94,7 +94,7 @@ public class PointerContextShapeTests
     public void TheImagePixelsNeverGoIntoTheJson()
     {
         var monitor = new PointerMonitorInfo("screen-1", new RectBounds(0, 0, 1920, 1080), new RectBounds(0, 0, 1920, 1040), 1.0, 10, 20);
-        var image = new ScreenCaptureResult("AAAA", new RectBounds(0, 0, 40, 40), null, DateTimeOffset.UtcNow);
+        var image = new ScreenCaptureResult("AAAA", "image/png", new RectBounds(0, 0, 40, 40), null, DateTimeOffset.UtcNow);
         var result = new PointerContextResult(10, 20, monitor, null, false, null, image.Region, image);
 
         var text = JsonSerializer.Serialize(result, Web);

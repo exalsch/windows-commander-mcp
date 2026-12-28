@@ -151,7 +151,7 @@ try {
 
     Start-Sleep -Milliseconds 400
     Write-Host "7. capture_screen (Notepad window)..." -ForegroundColor Cyan
-    $shot = Invoke-Tool -Proc $proc -Name 'capture_screen' -Arguments @{ target = 'window'; hwnd = $hwnd }
+    $shot = Invoke-Tool -Proc $proc -Name 'capture_screen' -Arguments @{ target = 'window'; hwnd = $hwnd; format = 'png' }
     $img = $shot.content | Where-Object { $_.type -eq 'image' } | Select-Object -First 1
     if (-not $img) { throw "capture_screen returned no image content." }
     [System.IO.File]::WriteAllBytes($ShotPath, [Convert]::FromBase64String($img.data))
@@ -183,6 +183,7 @@ try {
     # this delay only matters for a screenshot taken microseconds later.)
     Start-Sleep -Milliseconds 700
     $region = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{
+        format = 'png'
         x = $minX; y = $minY; width = 760; height = 240
     }
     $regionImg = $region.content | Where-Object { $_.type -eq 'image' } | Select-Object -First 1
@@ -227,7 +228,7 @@ try {
     $ma = Get-TextContent (Invoke-Tool -Proc $proc -Name 'mark_area' -Arguments @{ text = 'Annotate'; window = $hwnd; label = 'mark_area: box'; color = 'Orange' }) | ConvertFrom-Json
     Write-Host "   mark_area -> id $($ma.id) rect $($ma.rect | ConvertTo-Json -Compress) style $($ma.style)"
     Start-Sleep -Milliseconds 700
-    $shotA = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
+    $shotA = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ format = 'png'; x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
     $pathA = Join-Path (Split-Path $ShotPath) 'annotate-notepad.png'
     [System.IO.File]::WriteAllBytes($pathA, [Convert]::FromBase64String(($shotA.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
     Write-Host "   screenshot saved: $pathA" -ForegroundColor Green
@@ -239,7 +240,7 @@ try {
     $he = Get-TextContent (Invoke-Tool -Proc $proc -Name 'highlight_element' -Arguments @{ element = $doc.elementRef; style = 'spotlight'; label = 'highlight_element: spotlight' }) | ConvertFrom-Json
     Write-Host "   highlight_element -> id $($he.id) rect $($he.rect | ConvertTo-Json -Compress)"
     Start-Sleep -Milliseconds 600
-    $shotB = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
+    $shotB = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ format = 'png'; x = [math]::Max(0, $wr.x - 60); y = [math]::Max(0, $wr.y - 60); width = $wr.width + 260; height = $wr.height + 200 }
     $pathB = Join-Path (Split-Path $ShotPath) 'annotate-spotlight.png'
     [System.IO.File]::WriteAllBytes($pathB, [Convert]::FromBase64String(($shotB.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
     Write-Host "   screenshot saved: $pathB" -ForegroundColor Green
@@ -254,7 +255,7 @@ try {
         Write-Host "   point_at -> id $($pp.id) monitor $($pp.monitorId) arrow $($pp.arrow | ConvertTo-Json -Compress)"
         if ($pp.monitorId -ne $secondary.monitorId) { throw "point_at drew on $($pp.monitorId), expected $($secondary.monitorId)." }
         Start-Sleep -Milliseconds 700
-        $shotC = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ x = $px - 300; y = $py - 300; width = 600; height = 600 }
+        $shotC = Invoke-Tool -Proc $proc -Name 'capture_screen_region' -Arguments @{ format = 'png'; x = $px - 300; y = $py - 300; width = 600; height = 600 }
         $pathC = Join-Path (Split-Path $ShotPath) 'annotate-secondary.png'
         [System.IO.File]::WriteAllBytes($pathC, [Convert]::FromBase64String(($shotC.content | Where-Object type -eq 'image' | Select-Object -First 1).data))
         Write-Host "   screenshot saved: $pathC (target at the image centre, 300,300)" -ForegroundColor Green

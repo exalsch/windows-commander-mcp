@@ -99,6 +99,10 @@ internal static class HttpHost
         Console.Error.WriteLine($"windows-commander: shared instance {ServerInfo.Version} listening on {server.Url} (pid {runtime.Pid}).");
         Console.Error.WriteLine($"windows-commander: discovery record {discoveryPath} (the bearer token is in that file).");
 
+        // Only the shared instance: it is long-running and will be used. A stdio
+        // process per client would burn CPU for captures that may never come.
+        _ = composition.WarmUpAsync();
+
         try
         {
             await server.RunAsync(shutdown.Token);
